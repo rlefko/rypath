@@ -22,12 +22,31 @@ bool real(std::string_view text, double &output) {
 const char *usage() {
     return "Usage: rypath-viewer (--scene SCENE.pbrt | --demo) [options]\n"
            "  --width 1920 --height 1080  fixed internal resolution\n"
+           "  --output-width W --output-height H  MetalFX output size (default: internal)\n"
+           "  --frame-scheduling timer|completion  wake on GPU stage completion (default: timer)\n"
+           "  --measurement-json PATH --warmup N  finite-run presentation report, fresh path\n"
+           "  --workload static|motion|translation|rotation  deterministic per-frame camera\n"
+           "  --motion-period N  repeat a translation or yaw excursion every N measured frames\n"
+           "  --motion-distance .1 --rotation-radians .1  total translation/yaw excursion\n"
            "  --mode temporal|metalfx|raw  (default: temporal, native resolution)\n"
            "  --reconstruction temporal|metalfx|raw-rgb  alternate option spelling\n"
            "  --estimator independent|area-replay  (default: independent)\n"
            "  --spectral-transport auto|scalar|packet|hero --hero-wavelengths uniform|visible\n"
+           "  --coating-proposal hero-only|shared-diffuse  hero coating sampling (default: "
+           "hero-only)\n"
            "  --area-mutation-policy auto|legacy|spectral-refresh --area-stencil "
-           "auto|adjacent|reciprocal16\n"
+           "auto|adjacent|reciprocal16|paired-gaussian16\n"
+           "  --area-path-domain summed|contribution|enhanced --area-contribution-replay "
+           "full|prefix\n"
+           "  --area-temporal-reprojection off|dual  Enhanced motion donor selection (default: "
+           "off)\n"
+           "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
+           "  --area-history-cap N  Enhanced temporal confidence ceiling, 1 through 20\n"
+           "  --area-history-cap-policy fixed|duplication (default: fixed; duplication is biased)\n"
+           "  --resource-profile standard|large (default: standard)\n"
+           "  --variance-policy paired|center|conservative (temporal only; default: paired)\n"
+           "  --film-jitter independent|coherent  common film offsets for box-filtered independent "
+           "hero\n"
            "  --mutations 0|1|2|4  (default: 1 for Area; independent uses zero)\n"
            "  --frames N  exit after N completed pipeline frames; omitted means unlimited\n"
            "  --seed 1 --exposure 0 --near-plane .001 --capture-dir DIR (default: "
@@ -43,6 +62,37 @@ ReconstructionMode preferred_denoiser(ReconstructionMode selected) {
 ReconstructionMode toggle_comparison(ReconstructionMode current, ReconstructionMode preferred) {
     return current == ReconstructionMode::raw_rgb ? preferred_denoiser(preferred)
                                                   : ReconstructionMode::raw_rgb;
+}
+FrameConfig frame_configuration(const Options &o) {
+    FrameConfig c;
+    c.width = o.width;
+    c.height = o.height;
+    c.seed = o.seed;
+    c.footprint_samples = 1;
+    c.intersection_profile = IntersectionProfile::native;
+    c.execution = FrameExecution::wavefront;
+    c.estimator = o.estimator;
+    c.coating_proposal = o.coating_proposal;
+    c.coherent_film_jitter = o.coherent_film_jitter;
+    c.mutation_policy = o.mutation_policy;
+    c.area_stencil = o.area_stencil;
+    c.mutation_steps = o.estimator == FrameEstimator::area_replay ? o.mutation_steps : 0;
+    c.area_path_domain = o.area_path_domain;
+    c.contribution_replay = o.contribution_replay;
+    c.enhanced_temporal_reprojection = o.enhanced_temporal_reprojection;
+    c.spatial_mode = o.spatial_mode;
+    c.enhanced_history_cap = o.enhanced_history_cap;
+    c.history_cap_policy = o.history_cap_policy;
+    return c;
+}
+ReconstructionConfig reconstruction_configuration(const Options &o, ReconstructionMode mode) {
+    ReconstructionConfig c;
+    c.mode = mode;
+    c.output_width = o.output_width;
+    c.output_height = o.output_height;
+    c.near_plane = o.near_plane;
+    c.spatial_variance_policy = o.variance_policy;
+    return c;
 }
 std::string parse_options(int argc, char **argv, Options &o) {
     bool mode_seen = false;
@@ -68,6 +118,35 @@ std::string parse_options(int argc, char **argv, Options &o) {
             if (value.empty())
                 return "capture directory must not be empty";
             o.capture_directory = value;
+        } else if (key == "--frame-scheduling") {
+            if (value != "timer" && value != "completion")
+                return "frame scheduling must be timer or completion";
+            o.completion_wakeup = value == "completion";
+        } else if (key == "--measurement-json") {
+            if (value.empty())
+                return "measurement path must not be empty";
+            o.measurement_json = value;
+        } else if (key == "--motion-period") {
+            if (!integer(value, o.motion_period) || o.motion_period < 4 || o.motion_period % 2)
+                return "motion period must be even and at least four frames";
+        } else if (key == "--workload") {
+            if (value != "static" && value != "motion" && value != "translation" &&
+                value != "rotation")
+                return "workload must be static, motion, translation, or rotation";
+            o.workload = value;
+        } else if (key == "--warmup") {
+            if (!integer(value, o.warmup))
+                return "invalid warmup";
+        } else if (key == "--motion-distance" || key == "--rotation-radians") {
+            double &target = key == "--motion-distance" ? o.motion_distance : o.rotation_radians;
+            if (!real(value, target) || target == 0 || std::abs(target) > 10000)
+                return "motion excursion must be finite, nonzero, and at most 10000 in magnitude";
+        } else if (key == "--output-width") {
+            if (!integer(value, o.output_width) || !o.output_width)
+                return "invalid output width";
+        } else if (key == "--output-height") {
+            if (!integer(value, o.output_height) || !o.output_height)
+                return "invalid output height";
         } else if (key == "--width") {
             if (!integer(value, o.width) || !o.width)
                 return "invalid width";
@@ -89,6 +168,15 @@ std::string parse_options(int argc, char **argv, Options &o) {
             o.hero_wavelengths = parse_hero_wavelength_sampling(value);
             if (!o.hero_wavelengths)
                 return "hero wavelengths must be uniform or visible";
+        } else if (key == "--film-jitter") {
+            if (value != "independent" && value != "coherent")
+                return "film jitter must be independent or coherent";
+            o.coherent_film_jitter = value == "coherent";
+        } else if (key == "--coating-proposal") {
+            const auto policy = parse_frame_coating_proposal(value);
+            if (!policy)
+                return "coating proposal must be hero-only or shared-diffuse";
+            o.coating_proposal = *policy;
         } else if (key == "--area-mutation-policy") {
             if (value == "auto")
                 o.mutation_policy = FrameMutationPolicy::automatic;
@@ -105,8 +193,54 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 o.area_stencil = FrameAreaStencil::adjacent;
             else if (value == "reciprocal16")
                 o.area_stencil = FrameAreaStencil::reciprocal16;
+            else if (value == "paired-gaussian16")
+                o.area_stencil = FrameAreaStencil::paired_gaussian16;
             else
-                return "area stencil must be auto, adjacent, or reciprocal16";
+                return "area stencil must be auto, adjacent, reciprocal16, or paired-gaussian16";
+        } else if (key == "--area-path-domain") {
+            if (value != "summed" && value != "contribution" && value != "enhanced")
+                return "area path domain must be summed, contribution, or enhanced";
+            o.area_path_domain = value == "summed"         ? FrameAreaPathDomain::summed
+                                 : value == "contribution" ? FrameAreaPathDomain::contribution
+                                                           : FrameAreaPathDomain::enhanced;
+        } else if (key == "--area-contribution-replay") {
+            if (value != "full" && value != "prefix")
+                return "contribution replay must be full or prefix";
+            o.contribution_replay =
+                value == "full" ? FrameContributionReplay::full : FrameContributionReplay::prefix;
+        } else if (key == "--area-temporal-reprojection") {
+            if (value != "off" && value != "dual")
+                return "area temporal reprojection must be off or dual";
+            o.enhanced_temporal_reprojection = value == "dual";
+        } else if (key == "--area-spatial-mode") {
+            if (value != "all" && value != "stochastic-pairs" && value != "stochastic-shared")
+                return "area spatial mode must be all, stochastic-pairs, or stochastic-shared";
+            o.spatial_mode = value == "all"                ? FrameSpatialMode::all
+                             : value == "stochastic-pairs" ? FrameSpatialMode::independent
+                                                           : FrameSpatialMode::shared;
+        } else if (key == "--area-history-cap") {
+            if (!integer(value, o.enhanced_history_cap) || o.enhanced_history_cap < 1 ||
+                o.enhanced_history_cap > 20)
+                return "area history cap must be 1 through 20";
+        } else if (key == "--area-history-cap-policy") {
+            const auto policy = parse_frame_history_cap_policy(value);
+            if (!policy)
+                return "area history cap policy must be fixed or duplication";
+            o.history_cap_policy = *policy;
+        } else if (key == "--resource-profile") {
+            if (value != "standard" && value != "large")
+                return "resource profile must be standard or large";
+            o.resource_profile =
+                value == "standard" ? ResourceProfile::standard : ResourceProfile::large;
+        } else if (key == "--variance-policy") {
+            if (value == "paired")
+                o.variance_policy = SpatialVariancePolicy::paired;
+            else if (value == "center")
+                o.variance_policy = SpatialVariancePolicy::center;
+            else if (value == "conservative")
+                o.variance_policy = SpatialVariancePolicy::conservative;
+            else
+                return "variance policy must be paired, center, or conservative";
         } else if (key == "--mutations") {
             if (!integer(value, o.mutation_steps) ||
                 (o.mutation_steps != 0 && o.mutation_steps != 1 && o.mutation_steps != 2 &&
@@ -143,11 +277,68 @@ std::string parse_options(int argc, char **argv, Options &o) {
         } else
             return "unknown option: " + std::string(key);
     }
+    if (o.coherent_film_jitter && (o.estimator != FrameEstimator::independent ||
+                                   o.spectral_transport == SpectralTransportSelection::scalar ||
+                                   o.spectral_transport == SpectralTransportSelection::packet))
+        return "coherent film jitter requires independent hero transport and a half-pixel box "
+               "filter";
+    if (seen.contains("--area-path-domain") && o.estimator != FrameEstimator::area_replay)
+        return "area path domain requires area-replay estimator";
+    if (seen.contains("--area-contribution-replay") &&
+        !frame_area_contribution_family(o.area_path_domain))
+        return "contribution replay requires contribution or enhanced path domain";
+    if (o.enhanced_temporal_reprojection && (o.estimator != FrameEstimator::area_replay ||
+                                             o.area_path_domain != FrameAreaPathDomain::enhanced))
+        return "dual temporal reprojection requires Enhanced Area replay";
+    if (o.coating_proposal == FrameCoatingProposal::shared_diffuse &&
+        (o.demo || o.spectral_transport != SpectralTransportSelection::hero ||
+         (o.estimator == FrameEstimator::area_replay &&
+          o.area_path_domain != FrameAreaPathDomain::enhanced)))
+        return "shared-diffuse coating proposals require PBRT hero transport with independent or "
+               "Enhanced frames";
+    if ((seen.contains("--area-history-cap") || seen.contains("--area-history-cap-policy")) &&
+        (o.estimator != FrameEstimator::area_replay ||
+         o.area_path_domain != FrameAreaPathDomain::enhanced))
+        return "area history cap requires Enhanced Area replay";
+    if (frame_area_contribution_family(o.area_path_domain) &&
+        (o.demo || o.spectral_transport == SpectralTransportSelection::scalar ||
+         o.spectral_transport == SpectralTransportSelection::packet))
+        return "contribution path domains require a PBRT scene with effective hero transport";
+    if (rypath_stochastic_spatial::enabled(o.spatial_mode) &&
+        (o.estimator != FrameEstimator::area_replay ||
+         o.area_path_domain != FrameAreaPathDomain::enhanced ||
+         o.area_stencil != FrameAreaStencil::paired_gaussian16))
+        return "stochastic spatial modes require Enhanced paired-gaussian16";
+    if (seen.contains("--variance-policy") && o.reconstruction != ReconstructionMode::temporal)
+        return "variance policy requires temporal reconstruction";
     if (!o.help && o.demo == !o.scene.empty())
         return "choose exactly one of --scene and --demo";
     if (o.width > reconstruction_dimension_limit || o.height > reconstruction_dimension_limit ||
         std::uint64_t(o.width) * o.height > UINT32_MAX)
         return "resolution exceeds reconstruction limits";
+    if (!o.output_width)
+        o.output_width = o.width;
+    if (!o.output_height)
+        o.output_height = o.height;
+    if (o.output_width > reconstruction_dimension_limit ||
+        o.output_height > reconstruction_dimension_limit ||
+        std::uint64_t(o.output_width) * o.output_height > UINT32_MAX)
+        return "output resolution exceeds reconstruction limits";
+    if (o.reconstruction != ReconstructionMode::metalfx &&
+        (o.output_width != o.width || o.output_height != o.height))
+        return "raw and temporal output dimensions must equal internal dimensions";
+    if (o.output_width < o.width || o.output_height < o.height)
+        return "metalfx does not support downscaling";
+    if ((!o.measurement_json.empty() || o.workload != "interactive" || seen.contains("--warmup")) &&
+        (!o.frames || o.warmup >= o.frames))
+        return "measurement and workloads require frames greater than warmup";
+    if (o.motion_period && (o.workload != "translation" && o.workload != "rotation"))
+        return "motion period requires a translation or rotation workload";
+    if (o.workload == "motion" && (o.frames - o.warmup < 8 || (o.frames - o.warmup) % 4))
+        return "motion requires at least eight measured frames divisible by four";
+    if ((seen.contains("--motion-distance") || seen.contains("--rotation-radians")) &&
+        (o.workload == "interactive" || o.workload == "static"))
+        return "motion excursions require a moving workload";
     return {};
 }
 } // namespace rypath::viewer

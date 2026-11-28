@@ -69,6 +69,13 @@ movement invalidates reuse. Static p95 improves across the six fixtures, while t
 suite's target remains open. Native query shadows, default AS builds and packed
 one-event scheduling retain their defaults; alternative policies remain opt-in.
 
+Covered frame transport routes can [prove an entire uploaded texture graph is
+leaf-only](leaf-texture-graphs.md) and omit the general interpreter's bounded
+stack. Composite, empty, unsupported-route and old-library cases retain generic
+execution, with an explicit generic control and actual selection metadata. This
+changes execution only; its validation record separates isolated historical
+measurements from joined-source acceptance.
+
 ## PBRT preflight boundary
 
 The portable reader owns source records, decoded tokens, authored numeric lexemes,

@@ -15,25 +15,51 @@ def invoke(args, expected=1):
     return result
 
 help_text = invoke(["--help"], 0).stdout
+assert "--film-jitter independent|coherent" in help_text
+for value in ("invalid", "Coherent", ""):
+    result = invoke(["--demo", "--output", "x.json", "--film-jitter", value])
+    assert "film jitter must be independent or coherent" in result.stderr
 assert "--intersections native|compensated" in help_text
 assert "--packet-layout packed|hot-cold|split-trace" in help_text
+assert "--diffuse-events auto|generic (default: generic)" in help_text
+assert "--texture-graphs auto|generic" in help_text
+for value in ("invalid", "Auto", ""):
+    result = invoke(["--demo", "--output", "x.json", "--texture-graphs", value])
+    assert "must be" in result.stderr, result.stderr
+for value in ("invalid", "Auto", ""):
+    result = invoke(["--demo", "--output", "x.json", "--diffuse-events", value])
+    assert "must be" in result.stderr, result.stderr
 assert "--shadow-traversal query|opaque-auto" in help_text
 assert "--resource-profile standard|large (default: standard)" in help_text
 assert "--as-build default|fast-blas|fast-tlas|fast-all" in help_text
 assert "--reconstruction none|raw-rgb|metalfx|temporal" in help_text
 assert "--guide-cache on|off" in help_text
 assert "--area-output selected|conditional-mean" in help_text
-assert "--area-path-domain summed|contribution" in help_text
+assert "--area-path-domain summed|contribution|enhanced" in help_text
 assert "--area-contribution-replay full|prefix" in help_text
 assert "--area-temporal-cache on|off" in help_text
+assert "--area-suffix-cache on|off" in help_text
+assert "--area-pair-compaction on|off" in help_text
+assert "--area-spatial-mode all|stochastic-pairs" in help_text
+for value in ("invalid", "stochastic-pairs"):
+    invoke(["--demo", "--output", "x.json", "--area-spatial-mode", value])
+assert "--area-temporal-reprojection off|dual" in help_text
+assert "--area-duplication off|initial-seed|initial-atom|current" in help_text
+assert "--area-history-cap-policy fixed|duplication" in help_text
+assert "auto|adjacent|reciprocal16|paired-gaussian16" in help_text
 assert "--spectral-transport auto|scalar|packet|hero" in help_text
 for flag in ("--variance-policy paired|center|conservative", "--variance-prefilter on|off",
              "--strict-spatial-segments on|off", "--metalfx-guide-policy primary|appearance",
              "--metalfx-exposure"):
     assert flag in help_text
-assert "--reconstructed-capture" in help_text
+assert "--reconstructed-capture" in help_text and "--reconstructed-samples" in help_text
 assert "--profile-stages" in help_text
 assert "--capture-frame" in help_text and "--capture-path" in help_text
+for bad_samples in ("", "-1", "0,", "0,0", "0,1", "7"):
+    result = invoke(["--demo", "--output", "x.json", "--warmup", "0", "--frames", "2",
+                     "--reconstruction", "raw-rgb", "--reconstructed-capture", "image.exr",
+                     "--reconstructed-samples", bad_samples])
+    assert "reconstructed sample" in result.stderr
 for flag in ("--hero-wavelengths", "--area-mutation-policy", "--area-stencil"):
     assert flag in help_text
     for value in ("invalid", "Visible", ""):
@@ -75,11 +101,17 @@ for args in (
 for option, values in (
     ("--packet-events", ("0", "3", "5", "-1", "nan")),
     ("--packet-layout", ("invalid",)),
+    ("--texture-graphs", ("invalid",)),
     ("--spectral-transport", ("invalid", "2")),
     ("--area-output", ("invalid", "conditional_mean", "0")),
     ("--area-path-domain", ("invalid", "Contribution", "0")),
     ("--area-contribution-replay", ("invalid", "Full", "0")),
     ("--area-temporal-cache", ("invalid", "On", "0")),
+    ("--area-suffix-cache", ("invalid", "On", "0")),
+    ("--area-pair-compaction", ("invalid", "On", "0")),
+    ("--area-temporal-reprojection", ("invalid", "Dual", "on", "0")),
+    ("--area-duplication", ("invalid", "Initial-Seed", "on", "0")),
+    ("--area-history-cap-policy", ("invalid", "Duplication", "on", "0")),
     ("--execution", ("invalid",)),
     ("--estimator", ("invalid",)),
     ("--mutations", ("3", "5", "-1", "nan", "4294967296", "1x")),
@@ -160,7 +192,7 @@ for flag, mode, values in (
 for policy in ("selected", "conditional-mean"):
     result = invoke(["--demo", "--output", "x.json", "--area-output", policy])
     assert "requires area-replay" in result.stderr
-for domain in ("summed", "contribution"):
+for domain in ("summed", "contribution", "enhanced"):
     result = invoke(["--demo", "--output", "x.json", "--area-path-domain", domain])
     assert "requires area-replay" in result.stderr
 base = ["--scene", "unused.pbrt", "--output", "x.json", "--estimator", "area-replay"]
@@ -176,18 +208,19 @@ for replay in ("full", "prefix"):
     assert "requires contribution path domain" in result.stderr
     result = invoke([*base, "--area-path-domain", "summed", "--area-contribution-replay", replay])
     assert "requires contribution path domain" in result.stderr
-for extra in (["--execution", "megakernel"], ["--packet-layout", "hot-cold"],
-              ["--packet-layout", "split-trace"],
-              ["--packet-events", "2"], ["--packet-events", "4"]):
-    result = invoke([*base, "--area-path-domain", "contribution", *extra])
-    assert "requires packed wavefront state and one event" in result.stderr
-for transport in ("scalar", "packet"):
-    result = invoke([*base, "--area-path-domain", "contribution",
-                     "--spectral-transport", transport])
+for contribution_domain in ("contribution", "enhanced"):
+    for extra in (["--execution", "megakernel"], ["--packet-layout", "hot-cold"],
+                  ["--packet-layout", "split-trace"],
+                  ["--packet-events", "2"], ["--packet-events", "4"]):
+        result = invoke([*base, "--area-path-domain", contribution_domain, *extra])
+        assert "requires packed wavefront state and one event" in result.stderr
+    for transport in ("scalar", "packet"):
+        result = invoke([*base, "--area-path-domain", contribution_domain,
+                         "--spectral-transport", transport])
+        assert "requires a PBRT scene with effective hero transport" in result.stderr
+    result = invoke(["--demo", "--output", "x.json", "--estimator", "area-replay",
+                     "--area-path-domain", contribution_domain])
     assert "requires a PBRT scene with effective hero transport" in result.stderr
-result = invoke(["--demo", "--output", "x.json", "--estimator", "area-replay",
-                 "--area-path-domain", "contribution"])
-assert "requires a PBRT scene with effective hero transport" in result.stderr
 invoke(["--demo", "--output", "x.json", "--estimator", "area-replay", "--area-output"])
 invoke(["--demo", "--output", "x.json", "--estimator", "area-replay", "--area-output", "selected", "--area-output", "conditional-mean"])
 invoke(["--demo", "--output", "x.json", "--estimator", "area-replay", "--execution", "megakernel"])
@@ -230,6 +263,12 @@ with tempfile.TemporaryDirectory() as directory:
     invoke(["--demo", "--output", str(overlap) + ".pending", "--reconstruction", "raw-rgb",
             "--reconstructed-capture", str(overlap)])
     assert not overlap.exists() and not Path(str(overlap) + ".pending").exists()
+    checkpoint = root / "snapshot-sample-0.exr"
+    checkpoint.write_text("original")
+    invoke(["--demo", "--output", str(report), "--frames", "2", "--warmup", "0",
+            "--reconstruction", "raw-rgb", "--reconstructed-capture", str(root / "snapshot.exr"),
+            "--reconstructed-samples", "0"])
+    assert checkpoint.read_text() == "original" and not report.exists()
     locked_capture = root / "locked.exr"
     Path(str(locked_capture) + ".pending").write_text("keep reconstructed pending")
     destination = root / "locked-report.json"
@@ -271,6 +310,15 @@ with tempfile.TemporaryDirectory() as directory:
     assert data["settings"]["contribution_depth"] is None
     assert data["settings"]["contribution_slot_count"] is None
     assert data["settings"]["replay_contract"] == 0
+    assert data["settings"]["requested_area_temporal_reprojection"] == "off"
+    assert data["settings"]["area_temporal_reprojection"] == "off"
+    assert data["settings"]["effective_area_temporal_reprojection"] is None
+    assert data["settings"]["requested_area_pair_compaction"] is False
+    assert data["settings"]["area_pair_compaction"] is False
+    assert data["settings"]["effective_area_pair_compaction"] is None
+    assert data["settings"]["requested_area_suffix_cache"]
+    assert data["settings"]["area_suffix_cache"] is False
+    assert data["settings"]["effective_area_suffix_cache"] is None
     assert data["settings"]["resource_profile"] == "standard"
     for profile in ("standard", "large"):
         destination = root / ("resource-" + profile + ".json")
@@ -390,6 +438,12 @@ with tempfile.TemporaryDirectory() as directory:
         selected = json.loads(destination.read_text())["settings"]
         assert selected["packet_layout"] == layout and selected["packet_events"] == 1
         assert selected["effective_packet_events"] is None and selected["effective_packet_layout"] is None
+    for mode in ("auto", "generic"):
+        destination = root / ("texture-graphs-" + mode + ".json")
+        invoke(["--scene", str(malformed), "--output", str(destination), "--texture-graphs", mode])
+        selected = json.loads(destination.read_text())["settings"]
+        assert selected["requested_texture_graphs"] == mode
+        assert selected["effective_texture_graphs"] is None
     destination = root / "upscale.json"
     invoke(["--scene", str(malformed), "--output", str(destination), "--width", "17", "--height", "9",
             "--reconstruction", "metalfx", "--output-width", "34", "--output-height", "18"])
@@ -425,10 +479,53 @@ with tempfile.TemporaryDirectory() as directory:
             "--estimator", "area-replay", "--target-scale", "0.125"])
     settings = json.loads(destination.read_text())["settings"]
     assert settings["estimator"] == "area-replay" and settings["replay_contract"] == 1
-    assert settings["area_contract"] == 8
+    assert settings["area_contract"] == 21
     assert settings["requested_area_path_domain"] == settings["area_path_domain"] == "summed"
     assert settings["effective_area_path_domain"] is None
-    for domain in ("summed", "contribution"):
+    for mode in ("off", "initial-seed", "initial-atom", "current"):
+        destination = root / f"area-duplication-parse-{mode}.json"
+        invoke(["--scene", str(malformed), "--output", str(destination),
+                "--estimator", "area-replay", "--area-path-domain", "enhanced",
+                "--spectral-transport", "hero", "--area-duplication", mode])
+        duplication_settings = json.loads(destination.read_text())["settings"]
+        assert duplication_settings["requested_area_duplication"] == mode
+        assert duplication_settings["area_duplication"] == "off"
+    for policy in ("fixed", "duplication"):
+        destination = root / f"cap-policy-{policy}.json"
+        args = ["--scene", str(malformed), "--output", str(destination),
+                "--estimator", "area-replay", "--area-path-domain", "enhanced",
+                "--spectral-transport", "hero", "--area-history-cap", "7",
+                "--area-history-cap-policy", policy]
+        invoke(args)
+        selected = json.loads(destination.read_text())["settings"]
+        assert selected["requested_area_history_cap_policy"] == policy
+        assert selected["effective_area_history_cap_policy"] is None
+        assert selected["effective_area_history_cap_max"] is None
+        assert selected["requested_area_history_cap_max"] == 7
+        assert selected["requested_area_history_cap"] == (7 if policy == "fixed" else None)
+        assert selected["area_temporal_reuse"] == (7 if policy == "fixed" else None)
+        assert selected["area_duplication_implied_by_history_cap"] == (policy == "duplication")
+        assert selected["area_history_cap_alpha"] == (0.1 if policy == "duplication" else None)
+        assert selected["area_history_cap_min"] == (1 if policy == "duplication" else None)
+        if policy == "duplication":
+            for mode in ("off", "initial-atom", "current"):
+                result = invoke(args + ["--area-duplication", mode])
+                assert "conflict" in result.stderr.lower()
+            invoke(args + ["--area-duplication", "initial-seed"])
+            for extra in (["--area-reuse", "fresh", "--mutations", "0"],
+                          ["--execution", "megakernel"]):
+                result = invoke(args + extra)
+                assert "history cap" in result.stderr.lower() or "contribution" in result.stderr.lower()
+    invoke(["--demo", "--output", "x.json", "--area-history-cap-policy", "fixed"])
+    for stencil in ("adjacent", "reciprocal16", "paired-gaussian16"):
+        destination = root / f"area-atlas-parse-{stencil}.json"
+        invoke(["--scene", str(malformed), "--output", str(destination),
+                "--estimator", "area-replay", "--area-path-domain", "enhanced",
+                "--spectral-transport", "hero", "--area-stencil", stencil])
+        atlas_settings = json.loads(destination.read_text())["settings"]
+        assert atlas_settings["requested_area_stencil"] == stencil
+        assert atlas_settings["paired_atlas_identity"] is None
+    for domain in ("summed", "contribution", "enhanced"):
         destination = root / f"area-domain-{domain}.json"
         invoke(["--scene", str(malformed), "--output", str(destination),
                 "--estimator", "area-replay", "--area-path-domain", domain,
@@ -436,18 +533,37 @@ with tempfile.TemporaryDirectory() as directory:
         selected = json.loads(destination.read_text())["settings"]
         assert selected["requested_area_path_domain"] == selected["area_path_domain"] == domain
         assert selected["effective_area_path_domain"] is None
+        assert selected["canonical_transport_version"] == (4 if domain == "enhanced" else 0)
+        assert selected["fresh_discovery_version"] == (1 if domain == "enhanced" else 0)
+        assert selected["requested_area_temporal_reprojection"] == "off"
+        assert selected["area_temporal_reprojection"] == "off"
+        assert selected["effective_area_temporal_reprojection"] is None
+        assert selected["requested_area_pair_compaction"] is False
+        assert selected["area_pair_compaction"] is False
+        assert selected["effective_area_pair_compaction"] is None
+        assert selected["requested_area_suffix_cache"]
+        assert selected["area_suffix_cache"] is False
+        assert selected["effective_area_suffix_cache"] is None
+        assert selected["requested_area_temporal_cache"]
+        assert selected["area_temporal_cache"]
+        assert selected["area_target"] == ("quarter-l1-hybrid-scaled-zero-v4" if domain == "enhanced" else "quarter-l1-v1")
+        assert selected["area_source_mis"] == ("enhanced-hybrid-confidence-scaled-mis-v4" if domain == "enhanced" else "source-target-mis-v1")
         assert selected["contribution_depth"] is None and selected["contribution_slot_count"] is None
-    for replay in ("full", "prefix"):
-        for before in (True, False):
-            destination = root / f"contribution-replay-{replay}-{before}.json"
-            flag = ["--area-contribution-replay", replay]
-            domain = ["--area-path-domain", "contribution"]
-            invoke(["--scene", str(malformed), "--output", str(destination),
-                    "--estimator", "area-replay", "--spectral-transport", "hero",
-                    *(flag + domain if before else domain + flag)])
-            selected = json.loads(destination.read_text())["settings"]
-            assert selected["requested_area_contribution_replay"] == selected["area_contribution_replay"] == replay
-            assert selected["effective_area_contribution_replay"] is None
+    for contribution_domain in ("contribution", "enhanced"):
+        for replay in ("full", "prefix"):
+            for before in (True, False):
+                destination = root / f"{contribution_domain}-replay-{replay}-{before}.json"
+                flag = ["--area-contribution-replay", replay]
+                domain = ["--area-path-domain", contribution_domain]
+                invoke(["--scene", str(malformed), "--output", str(destination),
+                        "--estimator", "area-replay", "--spectral-transport", "hero",
+                        *(flag + domain if before else domain + flag)])
+                selected = json.loads(destination.read_text())["settings"]
+                assert selected["requested_area_contribution_replay"] == selected["area_contribution_replay"] == replay
+                assert selected["effective_area_contribution_replay"] is None
+                assert selected["requested_area_suffix_cache"]
+                assert selected["area_suffix_cache"] == (contribution_domain == "enhanced" and replay == "prefix")
+                assert selected["effective_area_suffix_cache"] is None
     assert settings["mutation_steps"] == 1 and settings["effective_mutation_steps"] == 1
     assert settings["area_target"] == "quarter-l1-v1"
     assert settings["area_source_mis"] == "source-target-mis-v1"
@@ -461,6 +577,65 @@ with tempfile.TemporaryDirectory() as directory:
         cache_settings = json.loads(destination.read_text())["settings"]
         assert cache_settings["requested_area_temporal_cache"] == (enabled == "on")
         assert cache_settings["area_temporal_cache"] == (enabled == "on")
+    for enabled in ("on", "off"):
+        destination = root / f"enhanced-temporal-cache-{enabled}.json"
+        invoke(["--scene", str(malformed), "--output", str(destination),
+                "--estimator", "area-replay", "--area-path-domain", "enhanced",
+                "--spectral-transport", "hero", "--area-temporal-cache", enabled])
+        cache_settings = json.loads(destination.read_text())["settings"]
+        assert cache_settings["requested_area_temporal_cache"] == (enabled == "on")
+        assert cache_settings["area_temporal_cache"] == (enabled == "on")
+    for domain in ("summed", "contribution", "enhanced"):
+        for replay in (("full",) if domain == "summed" else ("full", "prefix")):
+            for enabled in ("on", "off"):
+                destination = root / f"area-suffix-cache-{domain}-{replay}-{enabled}.json"
+                invoke(["--scene", str(malformed), "--output", str(destination),
+                        "--estimator", "area-replay", "--area-path-domain", domain,
+                        *(["--area-contribution-replay", replay] if domain != "summed" else []),
+                        "--spectral-transport", "hero", "--area-suffix-cache", enabled])
+                cache_settings = json.loads(destination.read_text())["settings"]
+                assert cache_settings["requested_area_suffix_cache"] == (enabled == "on")
+                assert cache_settings["area_suffix_cache"] == (domain == "enhanced" and replay == "prefix" and enabled == "on")
+                assert cache_settings["effective_area_suffix_cache"] is None
+    for domain in ("summed", "contribution", "enhanced"):
+        for replay in (("full",) if domain == "summed" else ("full", "prefix")):
+            for enabled in ("on", "off"):
+                destination = root / f"area-pair-compaction-{domain}-{replay}-{enabled}.json"
+                invoke(["--scene", str(malformed), "--output", str(destination),
+                        "--estimator", "area-replay", "--area-path-domain", domain,
+                        *(["--area-contribution-replay", replay] if domain != "summed" else []),
+                        "--spectral-transport", "hero", "--area-pair-compaction", enabled])
+                pair_settings = json.loads(destination.read_text())["settings"]
+                assert pair_settings["requested_area_pair_compaction"] == (enabled == "on")
+                assert pair_settings["area_pair_compaction"] == (domain == "enhanced" and enabled == "on")
+                assert pair_settings["effective_area_pair_compaction"] is None
+    for enabled in ("on", "off"):
+        destination = root / f"independent-pair-compaction-{enabled}.json"
+        invoke(["--scene", str(malformed), "--output", str(destination),
+                "--area-pair-compaction", enabled])
+        pair_settings = json.loads(destination.read_text())["settings"]
+        assert pair_settings["requested_area_pair_compaction"] == (enabled == "on")
+        assert pair_settings["area_pair_compaction"] is False
+        assert pair_settings["effective_area_pair_compaction"] is None
+    for domain in ("summed", "contribution", "enhanced"):
+        for replay in (("full",) if domain == "summed" else ("full", "prefix")):
+            for mode in ("off", "dual"):
+                destination = root / f"area-temporal-reprojection-{domain}-{replay}-{mode}.json"
+                invoke(["--scene", str(malformed), "--output", str(destination),
+                        "--estimator", "area-replay", "--area-path-domain", domain,
+                        *(["--area-contribution-replay", replay] if domain != "summed" else []),
+                        "--spectral-transport", "hero", "--area-temporal-reprojection", mode])
+                motion_settings = json.loads(destination.read_text())["settings"]
+                assert motion_settings["requested_area_temporal_reprojection"] == mode
+                assert motion_settings["area_temporal_reprojection"] == (mode if domain == "enhanced" else "off")
+                assert motion_settings["effective_area_temporal_reprojection"] is None
+    destination = root / "independent-temporal-reprojection.json"
+    invoke(["--scene", str(malformed), "--output", str(destination),
+            "--area-temporal-reprojection", "dual"])
+    motion_settings = json.loads(destination.read_text())["settings"]
+    assert motion_settings["requested_area_temporal_reprojection"] == "dual"
+    assert motion_settings["area_temporal_reprojection"] == "off"
+    assert motion_settings["effective_area_temporal_reprojection"] is None
     assert settings["target_scale"] == 0.125 and settings["fresh_paths_per_pixel_per_frame"] == 1
     for count in (0, 1, 2, 4):
         destination = root / f"area-mutations-{count}.json"
@@ -474,6 +649,26 @@ with tempfile.TemporaryDirectory() as directory:
                 "--estimator", "area-replay"])
         settings = json.loads(destination.read_text())["settings"]
         assert settings["requested_area_output"] == settings["area_output"] == policy
-        assert settings["area_contract"] == 8
+        assert settings["area_contract"] == 21
         assert settings["area_source_mis"] == "source-target-mis-v1"
+    destination = root / "shared-spatial-mode.json"
+    invoke(["--scene", str(malformed), "--output", str(destination),
+            "--estimator", "area-replay", "--spectral-transport", "hero",
+            "--area-path-domain", "enhanced", "--area-stencil", "paired-gaussian16",
+            "--area-spatial-mode", "stochastic-shared"])
+    shared_settings = json.loads(destination.read_text())["settings"]
+    assert shared_settings["requested_area_spatial_mode"] == "stochastic-shared"
+    assert shared_settings["effective_area_spatial_mode"] is None
+    assert shared_settings["area_spatial_mode"] == "not-applicable"
+    destination = root / "fresh-extraction.json"
+    invoke(["--scene", str(malformed), "--output", str(destination),
+            "--estimator", "area-replay", "--area-path-domain", "enhanced", "--mutations", "0",
+            "--spectral-transport", "hero", "--area-reuse", "fresh"])
+    settings = json.loads(destination.read_text())["settings"]
+    assert settings["requested_area_reuse"] == "fresh" and settings["effective_area_reuse"] is None
+    assert settings["area_temporal_reuse"] == 0 and settings["area_temporal_cache"] is False
+    assert settings["area_suffix_cache"] is False and settings["area_source_mis"] == "fresh-local-selection-v1"
+    destination = root / "coherent-film.json"
+    invoke(["--scene", str(malformed), "--output", str(destination), "--film-jitter", "coherent"])
+    assert json.loads(destination.read_text())["settings"]["film_jitter"] == "coherent"
 print("frame benchmark CLI checks passed")

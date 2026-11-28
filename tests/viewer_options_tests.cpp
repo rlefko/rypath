@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "viewer_measurement.hpp"
 #include "viewer_options.hpp"
 
 #include <array>
@@ -42,6 +43,33 @@ void rejected(std::initializer_list<std::string> arguments, const std::string &r
     require(!parse(arguments).diagnostic.empty(), "Invalid options accepted: " + reason);
 }
 void spectral_and_area_policies() {
+    const auto coherent = accepted(
+        {"--scene", "fixture.pbrt", "--spectral-transport", "hero", "--film-jitter", "coherent"});
+    require(viewer::frame_configuration(coherent).coherent_film_jitter &&
+                !viewer::frame_configuration(accepted({"--demo"})).coherent_film_jitter &&
+                !viewer::frame_configuration(accepted({"--demo", "--film-jitter", "independent"}))
+                     .coherent_film_jitter,
+            "Film jitter mode reaches the production frame configuration and defaults off");
+    rejected({"--demo", "--film-jitter", "invalid"}, "unknown film jitter");
+    rejected({"--demo", "--film-jitter", "coherent", "--spectral-transport", "scalar"},
+             "coherent scalar film sampling");
+    rejected({"--demo", "--film-jitter", "coherent", "--spectral-transport", "hero", "--estimator",
+              "area-replay"},
+             "coherent Area film sampling");
+    const auto shared = accepted({"--scene", "fixture.pbrt", "--spectral-transport", "hero",
+                                  "--coating-proposal", "shared-diffuse"});
+    require(viewer::frame_configuration(shared).coating_proposal ==
+                FrameCoatingProposal::shared_diffuse,
+            "Viewer shared spectral coating policy");
+    require(viewer::frame_configuration(accepted({"--demo"})).coating_proposal ==
+                FrameCoatingProposal::hero_only,
+            "Viewer default coating policy");
+    rejected({"--demo", "--coating-proposal", "invalid"}, "unknown coating proposal");
+    rejected({"--demo", "--spectral-transport", "hero", "--coating-proposal", "shared-diffuse"},
+             "shared coating on a demo");
+    rejected({"--scene", "fixture.pbrt", "--spectral-transport", "scalar", "--coating-proposal",
+              "shared-diffuse"},
+             "shared coating with scalar transport");
     const auto o =
         accepted({"--demo", "--spectral-transport", "hero", "--hero-wavelengths", "uniform",
                   "--area-mutation-policy", "spectral-refresh", "--area-stencil", "reciprocal16"});
@@ -58,6 +86,100 @@ void spectral_and_area_policies() {
     rejected({"--demo", "--hero-wavelengths", "invalid"}, "Invalid wavelength sampler");
     rejected({"--demo", "--area-mutation-policy", "invalid"}, "Invalid mutation policy");
     rejected({"--demo", "--area-stencil", "invalid"}, "Invalid area stencil");
+}
+void enhanced_configuration() {
+    const auto o = accepted({"--scene",
+                             "fixture.pbrt",
+                             "--estimator",
+                             "area-replay",
+                             "--spectral-transport",
+                             "hero",
+                             "--hero-wavelengths",
+                             "visible",
+                             "--area-path-domain",
+                             "enhanced",
+                             "--area-contribution-replay",
+                             "prefix",
+                             "--area-stencil",
+                             "paired-gaussian16",
+                             "--area-spatial-mode",
+                             "stochastic-shared",
+                             "--area-history-cap",
+                             "3",
+                             "--mutations",
+                             "0",
+                             "--resource-profile",
+                             "large",
+                             "--variance-policy",
+                             "conservative"});
+    const auto c = viewer::frame_configuration(o);
+    require(c.area_path_domain == FrameAreaPathDomain::enhanced &&
+                c.contribution_replay == FrameContributionReplay::prefix &&
+                c.area_stencil == FrameAreaStencil::paired_gaussian16 &&
+                c.spatial_mode == FrameSpatialMode::shared && c.enhanced_history_cap == 3 &&
+                c.mutation_steps == 0 && c.width == 1920 && c.height == 1080 && c.seed == 1 &&
+                c.footprint_samples == 1 && c.execution == FrameExecution::wavefront &&
+                c.intersection_profile == IntersectionProfile::native,
+            "Actual viewer FrameConfig preserves Enhanced shared0 and scheduling defaults");
+    require(o.resource_profile == ResourceProfile::large, "Large scene parsing profile preserved");
+    const auto r = viewer::reconstruction_configuration(o, ReconstructionMode::temporal);
+    require(r.mode == ReconstructionMode::temporal &&
+                r.spatial_variance_policy == SpatialVariancePolicy::conservative &&
+                r.near_plane == o.near_plane && r.cache_surface_guides,
+            "Actual viewer reconstruction preserves conservative variance");
+    for (const auto mode : {"all", "stochastic-pairs", "stochastic-shared"}) {
+        const auto chosen = accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay",
+                                      "--area-path-domain", "enhanced", "--area-stencil",
+                                      "paired-gaussian16", "--area-spatial-mode", mode});
+        require(std::string(frame_spatial_mode_name(
+                    viewer::frame_configuration(chosen).spatial_mode)) == mode,
+                "All spatial modes reach native viewer configuration");
+    }
+    const auto defaults = viewer::frame_configuration(accepted({"--demo"}));
+    require(defaults.area_path_domain == FrameAreaPathDomain::summed &&
+                defaults.contribution_replay == FrameContributionReplay::full &&
+                defaults.spatial_mode == FrameSpatialMode::all &&
+                defaults.enhanced_history_cap == 20 && defaults.mutation_steps == 0 &&
+                defaults.history_cap_policy == FrameHistoryCapPolicy::fixed,
+            "New opt-ins preserve independent and full-replay defaults");
+    for (const auto cap : {"0", "21", "-1", "4294967296", "1x"})
+        rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                  "enhanced", "--area-history-cap", cap},
+                 "Invalid Enhanced history cap");
+    for (const auto cap : {"1", "20"}) {
+        const auto bounded =
+            accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                      "enhanced", "--area-history-cap", cap});
+        require(viewer::frame_configuration(bounded).enhanced_history_cap == std::stoul(cap),
+                "Both fixed-cap endpoints reach native configuration");
+    }
+    rejected({"--demo", "--area-spatial-mode", "invalid"}, "Unknown spatial policy");
+    rejected({"--demo", "--area-path-domain", "invalid"}, "Unknown path domain");
+    rejected({"--demo", "--area-contribution-replay", "invalid"}, "Unknown replay policy");
+    rejected({"--demo", "--area-history-cap", "1"}, "Cap needs Enhanced");
+    const auto adaptive =
+        accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                  "enhanced", "--area-history-cap-policy", "duplication"});
+    require(viewer::frame_configuration(adaptive).history_cap_policy ==
+                FrameHistoryCapPolicy::duplication,
+            "Opt-in duplication policy reaches the viewer session");
+    rejected({"--demo", "--area-history-cap-policy", "duplication"}, "Policy needs Enhanced");
+    rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+              "enhanced", "--area-history-cap-policy", "automatic"},
+             "Unsupported cap policy");
+    rejected({"--scene", "fixture.pbrt", "--area-path-domain", "enhanced"},
+             "Path domain needs Area estimator");
+    rejected({"--demo", "--estimator", "area-replay", "--area-path-domain", "enhanced"},
+             "Enhanced needs PBRT");
+    rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+              "enhanced", "--area-spatial-mode", "stochastic-shared"},
+             "Shared needs paired atlas");
+    rejected({"--demo", "--area-contribution-replay", "prefix"},
+             "Prefix needs contribution domain");
+    rejected({"--demo", "--resource-profile", "invalid"}, "Unknown resource budget");
+    rejected({"--demo", "--variance-policy", "invalid"}, "Unknown variance policy");
+    rejected({"--demo", "--mode", "metalfx", "--variance-policy", "conservative"},
+             "Variance option needs temporal mode");
 }
 void defaults_and_modes() {
     const auto defaults = accepted({"--demo"});
@@ -185,6 +307,108 @@ void syntax_and_help() {
     rejected({"--width", "--demo"}, "another option cannot supply a missing value");
     rejected({"--demo", "--capture-dir", ""}, "empty capture directory");
 }
+void measurement_contracts() {
+    require(!accepted({"--demo"}).completion_wakeup &&
+                !accepted({"--demo", "--frame-scheduling", "timer"}).completion_wakeup &&
+                accepted({"--demo", "--frame-scheduling", "completion"}).completion_wakeup,
+            "Explicit stage completion scheduling");
+    rejected({"--demo", "--frame-scheduling", "unknown"}, "unknown frame scheduling");
+    const auto native = accepted({"--demo"});
+    require(native.output_width == native.width && native.output_height == native.height,
+            "Default output retains internal dimensions");
+    const auto scaled = accepted({"--demo", "--width", "64", "--height", "36", "--mode", "metalfx",
+                                  "--output-width", "128", "--output-height", "72"});
+    const auto config = viewer::reconstruction_configuration(scaled, ReconstructionMode::metalfx);
+    require(config.output_width == 128 && config.output_height == 72,
+            "Output sizing reaches actual reconstruction creation");
+    rejected({"--demo", "--output-width", "3840"}, "temporal cannot upscale");
+    rejected({"--demo", "--mode", "raw", "--output-height", "2160"}, "raw cannot upscale");
+    rejected({"--demo", "--mode", "metalfx", "--output-width", "100"}, "MetalFX cannot downscale");
+    rejected({"--demo", "--output-width", "16385"}, "output dimension bound");
+    rejected({"--demo", "--measurement-json", "report.json"}, "report requires finite frames");
+    rejected({"--demo", "--frames", "8", "--warmup", "8"}, "measured frames must remain");
+    rejected({"--demo", "--frames", "9", "--workload", "motion"}, "motion quarters must be equal");
+    rejected({"--demo", "--workload", "unknown", "--frames", "8"}, "unknown workload");
+    const auto o = accepted({"--demo", "--frames", "10", "--warmup", "2", "--workload", "motion",
+                             "--motion-distance", ".2", "--rotation-radians", ".4"});
+    require(std::string(viewer::workload_pose(o, 0).phase) == "startup" &&
+                std::string(viewer::workload_pose(o, 2).phase) == "static" &&
+                viewer::workload_pose(o, 5).translation == .2 &&
+                viewer::workload_pose(o, 7).rotation == .4 && viewer::workload_pose(o, 8).cut &&
+                !viewer::workload_pose(o, 9).cut &&
+                std::string(viewer::workload_pose(o, 9).phase) == "settled",
+            "Absolute workload has startup, translation, rotation, one cut, and settled frames");
+    require(viewer::frame_configuration(
+                accepted({"--scene", "fixture.pbrt", "--spectral-transport", "hero", "--estimator",
+                          "area-replay", "--area-path-domain", "enhanced", "--area-mutation-policy",
+                          "spectral-refresh", "--area-stencil", "paired-gaussian16",
+                          "--area-contribution-replay", "prefix", "--area-temporal-reprojection",
+                          "dual"}))
+                .enhanced_temporal_reprojection,
+            "Viewer passes Enhanced motion donor policy to frame session");
+    rejected({"--demo", "--area-temporal-reprojection", "dual"}, "dual with independent tracing");
+    rejected({"--demo", "--area-temporal-reprojection", "bad"}, "unknown reprojection");
+    const auto loop = accepted({"--demo", "--frames", "20", "--warmup", "3", "--workload",
+                                "translation", "--motion-period", "8", "--motion-distance", "1"});
+    for (unsigned i = 3; i < 19; ++i) {
+        const auto a = viewer::workload_pose(loop, i), b = viewer::workload_pose(loop, i + 1);
+        require(std::abs(a.translation - b.translation) == .25 && !a.cut && !b.cut,
+                "Sustained camera movement has a fixed speed through each reversal");
+    }
+    require(viewer::workload_pose(loop, 7).translation == 1 &&
+                viewer::workload_pose(loop, 11).translation == 0,
+            "Camera repeats the bounded excursion without accumulated drift");
+    rejected({"--demo", "--frames", "10", "--workload", "static", "--motion-period", "8"},
+             "camera period on static workload");
+    rejected({"--demo", "--frames", "10", "--workload", "rotation", "--motion-period", "3"},
+             "invalid camera period");
+    std::vector<viewer::PipelineObservation> frames{
+        {0, .1, .1, "startup", true},   {1, .2, .1, "static", false},
+        {2, .3, .1, "static", false},   {3, .4, .1, "rotation", false},
+        {4, .5, .1, "rotation", false}, {5, .6, .1, "rotation", false},
+        {6, .7, .1, "rotation", false}};
+    frames[0].effective.coherent_film_jitter = true;
+    frames[0].effective.film_jitter = {.25f, -.375f};
+    frames[0].effective.gpu_time_valid = true;
+    frames[0].effective.gpu_seconds = .125;
+    frames[0].reconstruction_gpu_seconds = 0;
+    const std::vector<viewer::DrawableObservation> drawables{
+        {0, .1, 1, true}, {1, .2, 2, true}, {1, .25, 2.5, true}, {2, .3, 3, true},
+        {3, .4, 4, true}, {4, .5, 0, true}, {5, .6, 0, false}};
+    const auto report = viewer::measurement_report(o, frames, drawables, "complete", 7);
+    require(report.find("\"film_jitter_requested\":\"independent\"") != std::string::npos &&
+                report.find("\"coherent_film_jitter\":true,\"film_jitter\":[0.25,-0.375]") !=
+                    std::string::npos,
+            "Viewer receipts distinguish requested mode and actual submitted film offsets");
+    require(report.find("\"raw_gpu_seconds\":0.125,\"reconstruction_gpu_seconds\":0,") !=
+                    std::string::npos &&
+                report.find("\"raw_gpu_seconds\":null,\"reconstruction_gpu_seconds\":null,") !=
+                    std::string::npos,
+            "Only available command timestamps produce per-stage GPU durations");
+    require(report.find("\"distinct_displayed_frames\":4") != std::string::npos &&
+                report.find("\"missing_callbacks\":1") != std::string::npos &&
+                report.find("\"zero_time_callbacks\":1") != std::string::npos &&
+                report.find("\"repeated_source_callbacks\":1") != std::string::npos &&
+                report.find("\"unsubmitted_sources\":1") != std::string::npos &&
+                report.find("\"undisplayed_sources\":3") != std::string::npos,
+            "Report accounts for repeated, dropped, missing, and unsubmitted sources");
+    require(
+        report.find("\"static\":{\"interval_count\":1,\"mean_ms\":1000,\"p95_ms\":1000}") !=
+                std::string::npos &&
+            report.find("\"rotation\":{\"interval_count\":0,\"mean_ms\":null,\"p95_ms\":null}") !=
+                std::string::npos,
+        "Phase intervals exclude startup, repeated redraws, and phase boundaries");
+    auto unordered = drawables;
+    std::reverse(unordered.begin(), unordered.end());
+    const auto reordered_report = viewer::measurement_report(o, frames, unordered, "complete", 7);
+    require(reordered_report.find(
+                "\"static\":{\"interval_count\":1,\"mean_ms\":1000,\"p95_ms\":1000}") !=
+                    std::string::npos &&
+                reordered_report.find("\"distinct_displayed_frames\":4") != std::string::npos,
+            "Callback arrival order does not change presentation interval accounting");
+    require(viewer::json_string("a\n").find("\\u000a") != std::string::npos,
+            "JSON escapes control characters");
+}
 void paths_are_only_parsed() {
     const auto root = fs::temp_directory_path() /
                       ("rypath-viewer-options-" +
@@ -209,12 +433,14 @@ void paths_are_only_parsed() {
 int main() {
     try {
         spectral_and_area_policies();
+        enhanced_configuration();
         defaults_and_modes();
         denoiser_selection_and_comparison();
         integer_boundaries();
         real_boundaries();
         syntax_and_help();
         paths_are_only_parsed();
+        measurement_contracts();
         std::cout << "Viewer option parsing checks passed\n";
         return 0;
     } catch (const std::exception &error) {

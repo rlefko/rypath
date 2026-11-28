@@ -5,6 +5,7 @@
 #include "metal_execution.hpp"
 #include "metal_reconstruction_access.hpp"
 #include "pbrt_render.hpp"
+#include "viewer_measurement.hpp"
 #include "viewer_options.hpp"
 
 #import <AppKit/AppKit.h>
@@ -118,6 +119,11 @@ void rotate(FrameCamera &camera, Vec axis, double angle) {
                 camera.texture_camera->camera_from_world[row * 3 + col] = float(rows[row][col]);
     }
 }
+std::string float_text(float value) {
+    std::ostringstream text;
+    text << std::setprecision(std::numeric_limits<float>::max_digits10) << value;
+    return text.str();
+}
 NSString *native(const std::string &text) {
     auto value = [[NSString alloc] initWithBytes:text.data()
                                           length:text.size()
@@ -174,7 +180,8 @@ RenderScene load_scene(const viewer::Options &options) {
             scene.hero_wavelengths = *options.hero_wavelengths;
         return scene;
     }
-    auto checked = pbrt::check(options.scene);
+    const auto limits = resource_limits(options.resource_profile).pbrt;
+    auto checked = pbrt::check(options.scene, limits);
     if (checked.exit_code() || !checked.scene) {
         std::cerr << pbrt::report(checked);
         throw std::runtime_error("PBRT preflight failed; viewer did not render");
@@ -223,7 +230,7 @@ RenderScene load_scene(const viewer::Options &options) {
         }
     }
     auto translated =
-        pbrt::translate(checked, {options.scene.string()}, {}, options.spectral_transport);
+        pbrt::translate(checked, {options.scene.string()}, limits, options.spectral_transport);
     for (const auto &d : translated.diagnostics)
         std::cerr << pbrt::format_diagnostic(d);
     for (const auto &p : translated.provenance)
@@ -298,6 +305,7 @@ struct Presentation {
     std::atomic<bool> pending{false};
     std::mutex mutex;
     std::string error;
+    std::vector<viewer::DrawableObservation> drawables;
 };
 } // namespace
 
@@ -310,8 +318,31 @@ class ViewerState {
     std::unique_ptr<CameraMediumTracker> medium_tracker;
     std::unique_ptr<ReconstructionStream> reconstruction;
     std::optional<ReconstructionMode> stream_mode;
-    std::unique_ptr<Frame> pending_raw, latest_raw;
-    std::unique_ptr<ReconstructedFrame> pending_image, latest_image;
+    std::shared_ptr<Frame> pending_raw, latest_raw;
+    std::shared_ptr<ReconstructedFrame> pending_image, latest_image;
+    // The target is owned and dereferenced on the main thread only. A delayed
+    // completion may outlive the window, the run loop, or this stack object.
+    std::shared_ptr<ViewerState *> wake_target = std::make_shared<ViewerState *>(this);
+    template <class Stage> void wake_on_completion(const std::shared_ptr<Stage> &pending) {
+        if (!options.completion_wakeup)
+            return;
+        const std::weak_ptr<Stage> stage = pending;
+        std::weak_ptr<ViewerState *> target = wake_target;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          @autoreleasepool {
+              // The renderer signals a condition variable on success and on failure.
+              // A single source progresses through two stages in order.
+              const auto retained = stage.lock();
+              if (!retained)
+                  return;
+              (void)retained->wait();
+          }
+          dispatch_async(dispatch_get_main_queue(), ^{
+            if (const auto live = target.lock())
+                (*live)->tick();
+          });
+        });
+    }
     ReconstructionMode pipeline_mode;
     const ReconstructionMode comparison_denoiser;
     std::set<unsigned short> keys;
@@ -323,6 +354,9 @@ class ViewerState {
     int exit_code = 0;
     std::uint64_t sample = 0, epoch = 0, completed = 0, capture_serial = 0;
     std::string diagnostic;
+    std::vector<viewer::PipelineObservation> measurements;
+    double measurement_origin = CACurrentMediaTime(), finish_started = 0;
+    int measurement_fd = -1;
     Clock::time_point previous_tick = Clock::now(), pipeline_start = previous_tick;
     std::deque<Clock::time_point> completed_times;
     std::shared_ptr<Presentation> presentation = std::make_shared<Presentation>();
@@ -337,6 +371,10 @@ class ViewerState {
           pipeline_mode(options.reconstruction),
           comparison_denoiser(viewer::preferred_denoiser(options.reconstruction)),
           ev(options.exposure_ev) {
+        if (!options.output_width)
+            options.output_width = options.width;
+        if (!options.output_height)
+            options.output_height = options.height;
         scene.integrator = scene.volume_transport ? IntegratorKind::volpath : IntegratorKind::path;
         scene.max_component_value = std::numeric_limits<double>::infinity();
         authored = {.camera = scene.camera,
@@ -349,29 +387,72 @@ class ViewerState {
         speed = movement_speed(scene);
         interfaces = std::ranges::any_of(scene.instance_media,
                                          [](const auto &m) { return m.inside != m.outside; });
-        FrameConfig config;
-        config.width = options.width;
-        config.height = options.height;
-        config.seed = options.seed;
-        config.footprint_samples = 1;
-        config.intersection_profile = IntersectionProfile::native;
-        config.execution = FrameExecution::wavefront;
-        config.estimator = options.estimator;
-        config.mutation_policy = options.mutation_policy;
-        config.area_stencil = options.area_stencil;
-        config.mutation_steps =
-            options.estimator == FrameEstimator::area_replay ? options.mutation_steps : 0;
+        const auto config = viewer::frame_configuration(options);
         auto built = build_frame_session(scene, config);
         if (built.status != GeometryStatus::success || !built.session)
             throw std::runtime_error(built.diagnostic);
         renderer = std::move(built.session);
+        if (!options.measurement_json.empty()) {
+            measurement_fd = ::open(options.measurement_json.c_str(),
+                                    O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
+            if (measurement_fd < 0)
+                throw std::runtime_error("Could not reserve fresh measurement JSON: " +
+                                         options.measurement_json.string());
+        }
+
+        std::cout << "Film sampling: " << (config.coherent_film_jitter ? "coherent" : "independent")
+                  << '\n';
         std::cout << "Live overrides: " << options.width << 'x' << options.height
                   << ", PT/volpath, independent sample stream, one fresh path/pixel/frame, "
                      "footprint=1, unclamped raw XYZ\n"
                   << "Native wavefront; estimator=" << estimator_name()
                   << "; mutations=" << config.mutation_steps
+                  << "; domain=" << frame_area_path_domain_name(config.area_path_domain)
+                  << "; replay=" << frame_contribution_replay_name(config.contribution_replay)
+                  << "; spatial=" << frame_spatial_mode_name(config.spatial_mode)
+                  << "; history cap policy="
+                  << frame_history_cap_policy_name(config.history_cap_policy)
+                  << "; history cap maximum=" << config.enhanced_history_cap
+                  << "; resources=" << resource_profile_name(options.resource_profile)
                   << "; spectral=" << spectral_transport_name(scene.spectral_transport)
                   << "; film exposure=" << scene.exposure << "; display EV=" << ev << '\n';
+    }
+    ~ViewerState() {
+        if (measurement_fd >= 0)
+            ::close(measurement_fd);
+    }
+    void finish_measurement() {
+        if (measurement_fd < 0)
+            return;
+        std::lock_guard lock(presentation->mutex);
+        const auto report = viewer::measurement_report(
+            options, measurements, presentation->drawables,
+            exit_code                     ? "failed"
+            : completed == options.frames ? "complete"
+                                          : "cancelled",
+            CACurrentMediaTime() - measurement_origin,
+            layer.device ? layer.device.name.UTF8String : "unavailable",
+            NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String,
+            spectral_transport_name(scene.spectral_transport),
+            scene.spectral_transport == SpectralTransport::hero
+                ? hero_wavelength_sampling_name(scene.hero_wavelengths)
+                : "not-applicable");
+        std::size_t done = 0;
+        while (done < report.size()) {
+            const auto count = ::write(measurement_fd, report.data() + done, report.size() - done);
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count <= 0) {
+                exit_code = 1;
+                std::cerr << "Could not write measurement JSON\n";
+                break;
+            }
+            done += std::size_t(count);
+        }
+        if (::close(measurement_fd))
+            exit_code = 1;
+        measurement_fd = -1;
+        std::cout << "Presentation measurement: " << options.measurement_json << '\n';
     }
     const char *estimator_name() const {
         return options.estimator == FrameEstimator::area_replay ? "area-replay" : "independent";
@@ -389,6 +470,7 @@ class ViewerState {
     }
     void close() {
         closing = true;
+        finish_measurement();
         stop_application();
     }
     void halt(const std::string &error) {
@@ -403,6 +485,12 @@ class ViewerState {
         }
     }
     void toggle() {
+        if (options.workload != "interactive")
+            return;
+        if (options.output_width != options.width || options.output_height != options.height) {
+            diagnostic = "Raw comparison requires native output dimensions";
+            return;
+        }
         options.reconstruction =
             viewer::toggle_comparison(options.reconstruction, comparison_denoiser);
         if (paused) {
@@ -413,15 +501,21 @@ class ViewerState {
         diagnostic = std::string("Requested ") + mode_name(options.reconstruction);
     }
     void reset() {
+        if (options.workload != "interactive")
+            return;
         home = true;
         paused = false;
         diagnostic.clear();
     }
     void exposure(double amount) {
+        if (options.workload != "interactive")
+            return;
         ev = std::clamp(ev + amount, -24., 24.);
         redraw = true;
     }
     void input(double dt) {
+        if (options.workload != "interactive")
+            return;
         const double step = speed * dt * (fast ? 4 : 1);
         translation[0] += (double(keys.contains(2)) - double(keys.contains(0))) * step;
         translation[1] += (double(keys.contains(14)) - double(keys.contains(12))) * step;
@@ -443,6 +537,14 @@ class ViewerState {
                           add(add(mul(b.right, translation[0]), mul(b.up, translation[1])),
                               mul(b.forward, translation[2])));
         }
+        if (options.workload != "interactive") {
+            const auto scheduled = viewer::workload_pose(options, sample);
+            candidate = authored;
+            candidate.camera_medium = pose.camera_medium;
+            translate(candidate, mul(basis(authored).right, scheduled.translation));
+            rotate(candidate, basis(authored).up, scheduled.rotation);
+            home = scheduled.cut;
+        }
         const auto from = origin(pose), to = origin(candidate);
         const bool translated = from.x != to.x || from.y != to.y || from.z != to.z;
         if (translated && interfaces) {
@@ -453,6 +555,8 @@ class ViewerState {
                     auto built = CameraMediumTracker::build(*latest_raw);
                     if (!built.tracker) {
                         diagnostic = "Camera move rejected: " + built.diagnostic;
+                        if (options.workload != "interactive")
+                            throw std::runtime_error(diagnostic);
                         candidate = pose;
                     } else
                         medium_tracker = std::move(built.tracker);
@@ -463,6 +567,8 @@ class ViewerState {
                         candidate.camera_medium = classified.medium;
                     else {
                         diagnostic = "Camera move rejected: " + classified.diagnostic;
+                        if (options.workload != "interactive")
+                            throw std::runtime_error(diagnostic);
                         candidate = pose;
                     }
                 }
@@ -492,6 +598,7 @@ class ViewerState {
         submitted_pose = candidate;
         pipeline_mode = options.reconstruction;
         pending_raw = std::move(result.frame);
+        wake_on_completion(pending_raw);
     }
     double fps() const {
         if (completed_times.size() < 2)
@@ -584,7 +691,9 @@ class ViewerState {
             throw std::runtime_error("Signed temporal display requires float32 texture filtering");
         if (display_pipeline == nil)
             prepare_display(acquired.lease->device());
-        const auto backing = [view convertRectToBacking:view.bounds].size;
+        const auto backing = options.measurement_json.empty()
+                                 ? [view convertRectToBacking:view.bounds].size
+                                 : CGSizeMake(options.output_width, options.output_height);
         if (backing.width < 1 || backing.height < 1)
             return;
         layer.contentsScale = window.backingScaleFactor;
@@ -602,8 +711,8 @@ class ViewerState {
         if (command == nil || encoder == nil)
             throw std::runtime_error("Display encoder creation failed");
         const double scale =
-            std::min(backing.width / options.width, backing.height / options.height);
-        const double width = options.width * scale, height = options.height * scale;
+            std::min(backing.width / options.output_width, backing.height / options.output_height);
+        const double width = options.output_width * scale, height = options.output_height * scale;
         [encoder setViewport:MTLViewport{(backing.width - width) / 2, (backing.height - height) / 2,
                                          width, height, 0, 1}];
         [encoder setRenderPipelineState:display_pipeline];
@@ -615,8 +724,28 @@ class ViewerState {
         const auto error = acquired.lease->retain_until_completed(command);
         if (!error.empty())
             throw std::runtime_error(error);
-        [command presentDrawable:drawable];
         const auto retained = presentation;
+        if (!options.measurement_json.empty()) {
+            const auto source = latest_image->poll().source.sample_index;
+            std::size_t index;
+            {
+                std::lock_guard lock(retained->mutex);
+                index = retained->drawables.size();
+                retained->drawables.push_back({source, CACurrentMediaTime() - measurement_origin, 0,
+                                               false, std::uint32_t(drawable.texture.width),
+                                               std::uint32_t(drawable.texture.height)});
+            }
+            const double origin_time = measurement_origin;
+            [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
+              std::lock_guard lock(retained->mutex);
+              auto &event = retained->drawables[index];
+              event.callback = true;
+              // A zero timestamp denotes a drawable that was not displayed.
+              event.presented_time =
+                  presented.presentedTime > 0 ? presented.presentedTime - origin_time : 0;
+            }];
+        }
+        [command presentDrawable:drawable];
         retained->pending.store(true);
         [command addCompletedHandler:^(id<MTLCommandBuffer> completed_command) {
           if (completed_command.status == MTLCommandBufferStatusError) {
@@ -660,6 +789,10 @@ class ViewerState {
             {"rypath.output", "raw-unexposed-unclamped"},
             {"rypath.scene", options.demo ? "demo" : options.scene.string()},
             {"rypath.sample_index", std::to_string(info.source.sample_index)},
+            {"rypath.frame.film_sampling",
+             info.source.coherent_film_jitter ? "coherent" : "independent"},
+            {"rypath.frame.film_jitter_x", float_text(info.source.film_jitter[0])},
+            {"rypath.frame.film_jitter_y", float_text(info.source.film_jitter[1])},
             {"rypath.epoch", std::to_string(info.source.epoch)},
             {"rypath.seed", std::to_string(options.seed)},
             {"rypath.estimator", estimator_name()},
@@ -671,6 +804,52 @@ class ViewerState {
              scene.spectral_transport == SpectralTransport::hero
                  ? std::string(hero_wavelength_sampling_name(scene.hero_wavelengths))
                  : "not-applicable"},
+            {"rypath.resource_profile",
+             std::string(resource_profile_name(options.resource_profile))},
+            {"rypath.variance_policy",
+             info.mode == ReconstructionMode::temporal
+                 ? (options.variance_policy == SpatialVariancePolicy::conservative ? "conservative"
+                    : options.variance_policy == SpatialVariancePolicy::center     ? "center"
+                                                                                   : "paired")
+                 : "not-applicable"},
+            {"rypath.area.requested_domain", frame_area_path_domain_name(options.area_path_domain)},
+            {"rypath.area.domain", options.estimator == FrameEstimator::area_replay
+                                       ? frame_area_path_domain_name(info.source.area_path_domain)
+                                       : "not-applicable"},
+            {"rypath.area.replay",
+             options.estimator == FrameEstimator::area_replay &&
+                     frame_area_contribution_family(info.source.area_path_domain)
+                 ? frame_contribution_replay_name(info.source.contribution_replay)
+                 : "not-applicable"},
+            {"rypath.area.spatial_mode", frame_spatial_mode_name(info.source.spatial_mode)},
+            {"rypath.area.forward_atlas", std::to_string(info.source.stochastic_forward_atlas)},
+            {"rypath.area.canonical_atlas", std::to_string(info.source.stochastic_canonical_atlas)},
+            {"rypath.area.temporal_reprojection_requested",
+             options.enhanced_temporal_reprojection ? "dual" : "off"},
+            {"rypath.area.temporal_reprojection_enabled",
+             info.source.enhanced_temporal_reprojection ? "dual" : "off"},
+            {"rypath.area.temporal_reprojection_used",
+             info.source.enhanced_temporal_reprojection_used ? "true" : "false"},
+            {"rypath.frame.coating_proposal_requested",
+             frame_coating_proposal_name(options.coating_proposal)},
+            {"rypath.frame.coating_proposal",
+             frame_coating_proposal_name(info.source.coating_proposal)},
+            {"rypath.frame.coating_proposal_source",
+             frame_coating_proposal_source_name(info.source.coating_proposal)},
+            {"rypath.frame.coating_proposal_contract",
+             std::to_string(info.source.coating_proposal_contract)},
+            {"rypath.frame.coating_proposal_capability_verified",
+             info.source.coating_proposal_capability_verified ? "true" : "false"},
+            {"rypath.area.requested_cap", std::to_string(options.enhanced_history_cap)},
+            {"rypath.area.history_cap_policy",
+             frame_history_cap_policy_name(info.source.history_cap_policy)},
+            {"rypath.area.maximum_history_cap", std::to_string(info.source.enhanced_history_cap)},
+            {"rypath.area.history_cap",
+             info.source.history_cap_policy == FrameHistoryCapPolicy::duplication
+                 ? "adaptive"
+                 : std::to_string(info.source.enhanced_history_cap)},
+            {"rypath.area.canonical_law", std::to_string(info.source.canonical_transport_version)},
+            {"rypath.area.discovery_law", std::to_string(info.source.fresh_discovery_version)},
             {"rypath.area.requested_mutation", frame_mutation_policy_name(options.mutation_policy)},
             {"rypath.area.requested_stencil", frame_area_stencil_name(options.area_stencil)},
             {"rypath.area.mutation_policy",
@@ -691,12 +870,21 @@ class ViewerState {
             {"rypath.area.output", options.estimator == FrameEstimator::area_replay
                                        ? "conditional-mean"
                                        : "not-applicable"},
-            {"rypath.area.target",
-             options.estimator == FrameEstimator::area_replay ? "quarter-l1-v1" : "none"},
+            {"rypath.area.target", options.estimator != FrameEstimator::area_replay ? "none"
+                                   : info.source.area_path_domain == FrameAreaPathDomain::enhanced
+                                       ? "quarter-l1-hybrid-scaled-zero-v4"
+                                       : "quarter-l1-v1"},
             {"rypath.area.source_mis",
-             options.estimator == FrameEstimator::area_replay ? "source-target-mis-v1" : "none"},
+             options.estimator != FrameEstimator::area_replay ? "none"
+             : info.source.area_path_domain == FrameAreaPathDomain::enhanced
+                 ? "enhanced-hybrid-confidence-scaled-mis-v4"
+                 : "source-target-mis-v1"},
             {"rypath.area.temporal_reuse",
-             options.estimator == FrameEstimator::area_replay ? "20" : "0"},
+             options.estimator != FrameEstimator::area_replay                       ? "0"
+             : info.source.history_cap_policy == FrameHistoryCapPolicy::duplication ? "adaptive"
+             : info.source.area_path_domain == FrameAreaPathDomain::enhanced
+                 ? std::to_string(info.source.enhanced_history_cap)
+                 : "20"},
             {"rypath.mutations", std::to_string(options.estimator == FrameEstimator::area_replay
                                                     ? options.mutation_steps
                                                     : 0)},
@@ -771,6 +959,16 @@ class ViewerState {
                     latest_pipeline_seconds =
                         std::chrono::duration<double>(Clock::now() - pipeline_start).count();
                     ++completed;
+                    if (!options.measurement_json.empty())
+                        measurements.push_back(
+                            {info.source.sample_index, CACurrentMediaTime() - measurement_origin,
+                             latest_pipeline_seconds,
+                             viewer::workload_pose(options, info.source.sample_index).phase,
+                             info.source.sample_index < options.warmup, info.width, info.height,
+                             info.source.epoch, submitted_pose.camera_medium.value_or(no_medium),
+                             vec(origin(submitted_pose)), basis(submitted_pose).forward,
+                             basis(submitted_pose).up, info.source, info.history_reset, info.mode,
+                             info.gpu_time_valid ? std::optional{info.gpu_seconds} : std::nullopt});
                     completed_times.push_back(Clock::now());
                     if (completed_times.size() > 32)
                         completed_times.pop_front();
@@ -786,7 +984,7 @@ class ViewerState {
                     if (!reconstruction || !stream_mode || *stream_mode != pipeline_mode) {
                         auto built = build_reconstruction_stream(
                             *pending_raw,
-                            {.mode = pipeline_mode, .near_plane = options.near_plane});
+                            viewer::reconstruction_configuration(options, pipeline_mode));
                         if (!built.stream) {
                             halt(built.diagnostic);
                             return;
@@ -801,6 +999,7 @@ class ViewerState {
                             return;
                         }
                         pending_image = std::move(result.frame);
+                        wake_on_completion(pending_image);
                         reset_submission = false;
                     }
                 }
@@ -811,6 +1010,15 @@ class ViewerState {
             title();
             if (options.frames && completed >= options.frames) {
                 if (!presentation->pending.load()) {
+                    if (!options.measurement_json.empty()) {
+                        if (!finish_started)
+                            finish_started = CACurrentMediaTime();
+                        std::lock_guard lock(presentation->mutex);
+                        const bool callbacks_pending = std::ranges::any_of(
+                            presentation->drawables, [](const auto &d) { return !d.callback; });
+                        if (callbacks_pending && CACurrentMediaTime() - finish_started < 2)
+                            return;
+                    }
                     std::cout << "Viewer completed " << completed << " pipeline frames; " << fps()
                               << " rendered fps\n";
                     close();
@@ -992,8 +1200,11 @@ int main(int argc, char **argv) {
             auto delegate = [RypathViewerDelegate new];
             delegate->viewer = &state;
             app.delegate = delegate;
-            const double width = std::clamp(double(options.width), 640., 1100.);
-            const double height = std::clamp(width * options.height / options.width, 360., 750.);
+            const auto output_width = options.output_width ? options.output_width : options.width;
+            const auto output_height =
+                options.output_height ? options.output_height : options.height;
+            const double width = std::clamp(double(output_width), 640., 1100.);
+            const double height = std::clamp(width * output_height / output_width, 360., 750.);
             auto window = [[NSWindow alloc]
                 initWithContentRect:NSMakeRect(0, 0, width, height)
                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |

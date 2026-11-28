@@ -29,6 +29,11 @@ enum : Word {
     windy,
     marble,
 };
+// Conservative host proof and device guard: unknown/future kinds are excluded.
+inline constexpr bool leaf_kind(Word kind) {
+    return kind == constant_node || kind == knots || kind == rgb_sigmoid || kind == blackbody ||
+           kind == image || kind == fbm || kind == wrinkled || kind == windy || kind == marble;
+}
 enum : Word { uv, planar, spherical, cylindrical, spatial };
 
 #if defined(__METAL_VERSION__)

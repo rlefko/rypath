@@ -167,12 +167,25 @@ void run_probe(id<MTLDevice> device) {
         require(data != nil, "Texture graph probe upload");
         return data;
     };
+    // Root guards and non-publication on invalid leaf outputs are part of the
+    // original interpreter contract, including grayscale and unknown tags.
+    for (const auto wavelength : {NAN, INFINITY})
+        queries.push_back({{}, 0, wavelength});
+    queries.push_back({{}, wire::no_texture, 550});
+    for (const auto &node : {wire::Node{.type = 2}, wire::Node{.kind = 99}}) {
+        const auto root = static_cast<W>(graph.nodes.size());
+        graph.nodes.push_back(node);
+        queries.push_back({{}, root, 550});
+    }
     const auto table = srgb_reconstruction_table();
     const texture_graph_probe::Parameters parameters{static_cast<W>(graph.nodes.size()),
                                                      static_cast<W>(graph.knots.size()),
                                                      static_cast<W>(queries.size())};
     id<MTLBuffer> out = [device newBufferWithLength:queries.size() * sizeof(float)
                                             options:MTLResourceStorageModeShared];
+    id<MTLBuffer> checks = [device newBufferWithLength:8 options:MTLResourceStorageModeShared];
+    require(checks != nil, "Root leaf checks allocation");
+    std::fill_n(static_cast<unsigned *>(checks.contents), 2, 0u);
     const auto queue = [device newCommandQueue];
     const auto command = [queue commandBuffer];
     const auto encoder = [command computeCommandEncoder];
@@ -184,6 +197,7 @@ void run_probe(id<MTLDevice> device) {
     [encoder setBuffer:buffer(table) offset:0 atIndex:3];
     [encoder setBytes:&parameters length:sizeof(parameters) atIndex:4];
     [encoder setBuffer:out offset:0 atIndex:5];
+    [encoder setBuffer:checks offset:0 atIndex:6];
     [encoder dispatchThreads:MTLSizeMake(queries.size(), 1, 1)
         threadsPerThreadgroup:MTLSizeMake(metal::group_width(device, pipeline), 1, 1)];
     [encoder endEncoding];
@@ -208,6 +222,10 @@ void run_probe(id<MTLDevice> device) {
                     3e-5,
                 "Metal checker disagrees with independent pinned-context integral");
     }
+    const auto *root_checks = static_cast<const unsigned *>(checks.contents);
+    std::cout << "Root leaf paired shader checks=" << root_checks[0]
+              << " bit/validity mismatches=" << root_checks[1] << std::endl;
+    require(root_checks[0] > 0 && root_checks[1] == 0, "Root leaf shader differential failed");
     float max_delta = 0;
     int errors = 0, failures = 0;
     for (std::size_t i = 0; i < queries.size(); ++i) {
