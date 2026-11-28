@@ -133,11 +133,11 @@ struct FrameSessionTestAccess {
                                                      bool include_motion = false,
                                                      bool include_duplication = false);
     // Ordinary build_frame_session validates/builds the first session. The
-    // second shares its renderer. Diffuse specialization, temporal/suffix caches,
-    // pair compaction, reprojection and diagnostics may differ. The fresh/full
-    // contrast compares a cold temporal reservoir to its isolated fresh estimate.
-    // Moving reprojection changes source domains and needs statistical comparisons.
-    // Serialize both sessions and their GPU consumers.
+    // second shares its renderer. Leaf/generic texture execution, diffuse specialization,
+    // temporal/suffix caches, pair compaction, reprojection and diagnostics may differ. The
+    // fresh/full contrast compares a cold temporal reservoir to its isolated fresh estimate. Moving
+    // reprojection changes source domains and needs statistical comparisons. Serialize both
+    // sessions and their GPU consumers.
     static SharedSceneFrameSessions
     build_shared_scene(const RenderScene &, const FrameConfig &, const FrameConfig &,
                        const std::filesystem::path &library_path = {});

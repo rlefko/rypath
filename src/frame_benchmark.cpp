@@ -103,6 +103,7 @@ struct Options {
     std::uint32_t group_width = rypath::FrameConfig{}.group_width;
     bool specialize_diffuse_events = false;
     rypath::FrameCoatingProposal coating_proposal = rypath::FrameCoatingProposal::hero_only;
+    bool force_generic_texture_graphs = false;
     std::uint32_t packet_events = 1;
     rypath::FramePacketLayout packet_layout = rypath::FramePacketLayout::packed;
     std::uint32_t width = 1920, height = 1080;
@@ -191,6 +192,7 @@ const char *usage =
     "  [--area-temporal-reprojection off|dual (experimental camera-only Enhanced motion; default: "
     "off)]\n"
     "  [--diffuse-events auto|generic (default: generic)]\n"
+    "  [--texture-graphs auto|generic (default: auto)]\n"
     "  [--packet-events 1|2|4 (default: 1)] [--packet-layout "
     "packed|hot-cold|split-trace]\n"
     "  [--capacity 65536] [--quantum 8] [--group-width 32]\n"
@@ -469,6 +471,10 @@ std::string parse(int argc, char **argv, Options &o) {
             if (!policy)
                 return "coating proposal must be hero-only or shared-diffuse";
             o.coating_proposal = *policy;
+        } else if (key == "--texture-graphs") {
+            if (value != "auto" && value != "generic")
+                return "texture graphs must be auto or generic";
+            o.force_generic_texture_graphs = value == "generic";
         } else if (key == "--diffuse-events") {
             if (value != "auto" && value != "generic")
                 return "diffuse events must be auto or generic";
@@ -878,6 +884,7 @@ struct Observation : rypath::FrameStatisticsSample {
     rypath::FrameCoatingProposal coating_proposal = rypath::FrameCoatingProposal::hero_only;
     std::uint32_t coating_proposal_contract = 0;
     bool coating_proposal_capability_verified = false;
+    bool leaf_texture_graphs = false;
     bool history_used = false, temporal_evaluation_cache_used = false;
     bool enhanced_suffix_cache = false;
     std::uint32_t enhanced_history_cap = 0;
@@ -1093,6 +1100,7 @@ struct Report {
     std::uint32_t coating_proposal_contract = 0;
     bool coating_proposal_capability_verified = false;
     std::string physical_source_identity;
+    std::optional<bool> effective_texture_graphs;
     bool packet_controls_effective = false;
     bool area_path_domain_effective = false;
     std::vector<std::string> provenance;
@@ -1357,6 +1365,11 @@ struct Report {
             << quote(options.specialize_diffuse_events ? "auto" : "generic")
             << ",\"effective_diffuse_events\":"
             << (effective_diffuse_events ? (*effective_diffuse_events ? "true" : "false") : "null")
+            << ",\"requested_texture_graphs\":"
+            << quote(options.force_generic_texture_graphs ? "generic" : "auto")
+            << ",\"effective_texture_graphs\":"
+            << (effective_texture_graphs ? quote(*effective_texture_graphs ? "leaf" : "generic")
+                                         : "null")
             << ",\"packet_layout\":" << quote(packet_layout_name(options.packet_layout))
             << ",\"packet_events\":" << options.packet_events << ",\"effective_packet_events\":"
             << (packet_controls_effective ? std::to_string(options.packet_events) : "null")
@@ -1490,6 +1503,7 @@ struct Report {
                 << ",\"coating_proposal_contract\":" << f.coating_proposal_contract
                 << ",\"coating_proposal_capability_verified\":"
                 << (f.coating_proposal_capability_verified ? "true" : "false")
+                << ",\"leaf_texture_graphs\":" << (f.leaf_texture_graphs ? "true" : "false")
                 << ",\"command_count\":" << f.command_count << ",\"area_serial\":" << f.area_serial
                 << ",\"area_contribution_replay\":"
                 << (f.complete && rypath::frame_area_contribution_family(options.area_path_domain)
@@ -2017,6 +2031,7 @@ int run(const Options &options) {
         config.group_width = options.group_width;
         config.specialize_diffuse_events = options.specialize_diffuse_events;
         config.coating_proposal = options.coating_proposal;
+        config.force_generic_texture_graphs = options.force_generic_texture_graphs;
         config.packet_events = options.packet_events;
         config.packet_layout = options.packet_layout;
         auto built = rypath::build_frame_session(scene, config);
@@ -2254,6 +2269,12 @@ int run(const Options &options) {
                         report.physical_source_identity,
                         info.coating_proposal == rypath::FrameCoatingProposal::shared_diffuse,
                         info.coherent_film_jitter);
+                    observation.leaf_texture_graphs = info.leaf_texture_graphs;
+                    if (report.effective_texture_graphs &&
+                        *report.effective_texture_graphs != info.leaf_texture_graphs)
+                        throw std::runtime_error(
+                            "Graph leaf specialization changed during benchmark");
+                    report.effective_texture_graphs = info.leaf_texture_graphs;
                     if (report.effective_diffuse_events &&
                         *report.effective_diffuse_events != info.diffuse_events)
                         throw std::runtime_error(

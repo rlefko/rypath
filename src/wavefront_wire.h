@@ -12,7 +12,8 @@ enum : Word {
     packet_events_constant = 24,
     contribution_mode_constant = 27,
     enhanced_mode_constant = 28,
-    queued_slots_constant = 29
+    queued_slots_constant = 29,
+    leaf_texture_graphs_constant = 34
 };
 enum Failure : Word {
     invalid_config = 1u,

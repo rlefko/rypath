@@ -187,6 +187,9 @@ struct FrameConfig {
     // Opt-in execution experiment pending sustained quality/tail qualification.
     // False retains the generic entry as the default and differential oracle.
     bool specialize_diffuse_events = false;
+    // Automatic leaf execution requires a conservative scene/route proof.
+    // This switch retains the generic evaluator as a reproducible control.
+    bool force_generic_texture_graphs = false;
     bool profile_stages = false;
     std::uint32_t width = 0, height = 0;
     std::uint64_t seed = 1;
@@ -300,6 +303,7 @@ struct FrameInfo {
     bool diffuse_events = false;
     bool coherent_film_jitter = false;
     std::array<float, 2> film_jitter{}; // Ray-sample displacement from pixel center, in pixels.
+    bool leaf_texture_graphs = false;   // Actual proof- and library-admitted texture evaluator.
     GPUStageDiagnostics gpu_stages{};
     FrameWorkDiagnostics path_work{};
     std::uint32_t width = 0, height = 0;

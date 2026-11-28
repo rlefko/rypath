@@ -15,6 +15,7 @@
 #include "enhanced_wire.h"
 #include "frame_session.hpp"
 #include "frame_session_test_access.hpp"
+#include "frame_texture_graphs.hpp"
 #include "frame_wire.h"
 #include "metal_gpu_diagnostics.hpp"
 #include "native_hint_budget.hpp"
@@ -2671,6 +2672,7 @@ std::string MetalFrameLease::retain_until_completed(id<MTLCommandBuffer> command
 }
 
 struct FrameSession::Impl {
+    bool leaf_texture_graphs = false;
     std::shared_ptr<MetalRenderScene> renderer;
     FrameConfig config;
     RenderScene camera_scene;
@@ -3033,6 +3035,8 @@ struct FrameSession::Impl {
         if ((config.packet_events != 1 || config.packet_layout != FramePacketLayout::packed) &&
             !r.parameters.packet_transport)
             return "Packet scheduling controls require effective packet transport";
+        leaf_texture_graphs =
+            r.parameters.packet_transport == 2 && frame_proves_leaf_texture_graphs(scene, config);
         std::string error;
         auto library = metal::load_library(r.device, library_path, error);
         if (library == nil)
@@ -3287,6 +3291,17 @@ struct FrameSession::Impl {
             [transport_constants setConstantValue:&shared_coating
                                              type:MTLDataTypeBool
                                           atIndex:shared_coating_contract::function_constant];
+        // Automatic optimization never makes a previously valid old library fail.
+        auto leaf_declaration = [library newFunctionWithName:shade_entry];
+        bool leaf_capability = false;
+        for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
+            leaf_capability |= value.index == wavefront_wire::leaf_texture_graphs_constant &&
+                               value.type == MTLDataTypeBool;
+        leaf_texture_graphs &= leaf_capability;
+        if (leaf_capability)
+            [transport_constants setConstantValue:&leaf_texture_graphs
+                                             type:MTLDataTypeBool
+                                          atIndex:wavefront_wire::leaf_texture_graphs_constant];
         [transport_constants setConstantValue:&contribution
                                          type:MTLDataTypeBool
                                       atIndex:wavefront_wire::contribution_mode_constant];
@@ -5410,6 +5425,7 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
         if (c.coherent_film_jitter)
             frame->info.film_jitter =
                 coherent_film_offset(coherent_film_words(c.seed, request.sample_index));
+        frame->info.leaf_texture_graphs = impl_->leaf_texture_graphs;
         frame->info.area_path_domain = c.area_path_domain;
         frame->info.contribution_replay = frame_area_contribution_family(c.area_path_domain)
                                               ? c.contribution_replay
@@ -5984,7 +6000,8 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
                                            const FrameConfig &b,
                                            const std::filesystem::path &library_path) {
     SharedSceneFrameSessions result;
-    // Cache/compaction and duplication diagnostics are execution controls. Motion additionally
+    // Leaf texture execution, caches/compaction and duplication are execution controls.
+    // Motion additionally
     // changes temporal source-domain selection: only static identity contrasts
     // imply exact equality; moving contrasts require matched raw mean tests.
     // Compare every other FrameConfig field, including unrelated seeds/policy.
@@ -6011,9 +6028,10 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
     // A coating-policy contrast is an explicit statistical test arm, like the existing
     // fresh/full contrast above; all other physical configuration remains matched.
     if (!same) {
-        result.diagnostic = "Shared-scene validation configurations differ beyond temporal/suffix "
-                            "caches, diffuse specialization, pair compaction, temporal "
-                            "reprojection, duplication diagnostics or coating proposal policy";
+        result.diagnostic =
+            "Shared-scene validation configurations differ beyond temporal/suffix "
+            "caches, leaf texture execution, diffuse specialization, pair compaction, temporal "
+            "reprojection, duplication diagnostics or coating proposal policy";
         return result;
     }
     if (a.execution != FrameExecution::wavefront) {

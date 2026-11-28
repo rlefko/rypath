@@ -478,6 +478,28 @@ evaluate_leaf(RYPATH_GRAPH_DEVICE Node &node, RYPATH_GRAPH_DEVICE render_wire::S
     return isfinite(value);
 }
 
+// All-node leaf specialization. The caller must prove the uploaded node set;
+// retain bounds/type/wavelength checks and leave the output untouched on failure.
+// This helper has no reference to the composite evaluator or its stack.
+template <typename ImageSampler, typename RgbSampler>
+inline bool evaluate_root_leaf(RYPATH_GRAPH_DEVICE Node *nodes, Word node_count,
+                               RYPATH_GRAPH_DEVICE render_wire::SpectralKnot *knots,
+                               Word knot_count, Word root, const RYPATH_GRAPH_THREAD Context &ctx,
+                               float wavelength, const RYPATH_GRAPH_THREAD ImageSampler &images,
+                               const RYPATH_GRAPH_THREAD RgbSampler &rgb,
+                               RYPATH_GRAPH_THREAD float &value) {
+    if (root >= node_count || !isfinite(wavelength))
+        return false;
+    RYPATH_GRAPH_DEVICE auto &node = nodes[root];
+    if (node.type > wire::spectrum || !wire::leaf_kind(node.kind))
+        return false;
+    float result = 0;
+    if (!evaluate_leaf(node, knots, knot_count, ctx, wavelength, images, rgb, result))
+        return false;
+    value = result;
+    return true;
+}
+
 struct Frame {
     Word index;
     Word next;

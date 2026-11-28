@@ -22,6 +22,10 @@ for value in ("invalid", "Coherent", ""):
 assert "--intersections native|compensated" in help_text
 assert "--packet-layout packed|hot-cold|split-trace" in help_text
 assert "--diffuse-events auto|generic (default: generic)" in help_text
+assert "--texture-graphs auto|generic" in help_text
+for value in ("invalid", "Auto", ""):
+    result = invoke(["--demo", "--output", "x.json", "--texture-graphs", value])
+    assert "must be" in result.stderr, result.stderr
 for value in ("invalid", "Auto", ""):
     result = invoke(["--demo", "--output", "x.json", "--diffuse-events", value])
     assert "must be" in result.stderr, result.stderr
@@ -97,6 +101,7 @@ for args in (
 for option, values in (
     ("--packet-events", ("0", "3", "5", "-1", "nan")),
     ("--packet-layout", ("invalid",)),
+    ("--texture-graphs", ("invalid",)),
     ("--spectral-transport", ("invalid", "2")),
     ("--area-output", ("invalid", "conditional_mean", "0")),
     ("--area-path-domain", ("invalid", "Contribution", "0")),
@@ -433,6 +438,12 @@ with tempfile.TemporaryDirectory() as directory:
         selected = json.loads(destination.read_text())["settings"]
         assert selected["packet_layout"] == layout and selected["packet_events"] == 1
         assert selected["effective_packet_events"] is None and selected["effective_packet_layout"] is None
+    for mode in ("auto", "generic"):
+        destination = root / ("texture-graphs-" + mode + ".json")
+        invoke(["--scene", str(malformed), "--output", str(destination), "--texture-graphs", mode])
+        selected = json.loads(destination.read_text())["settings"]
+        assert selected["requested_texture_graphs"] == mode
+        assert selected["effective_texture_graphs"] is None
     destination = root / "upscale.json"
     invoke(["--scene", str(malformed), "--output", str(destination), "--width", "17", "--height", "9",
             "--reconstruction", "metalfx", "--output-width", "34", "--output-height", "18"])

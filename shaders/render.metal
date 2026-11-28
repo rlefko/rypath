@@ -71,6 +71,9 @@ constant bool packet_bidirectional [[function_constant(20)]];
 // Eliminate the unused estimator from production pipelines. Standalone probes
 // can leave this unset and select the estimator through their query parameters.
 constant bool packet_hero [[function_constant(25)]];
+// Optional per-frame proof: absent/false retains the generic evaluator.
+// The host binds true only for a covered route whose entire graph is leaf-only.
+constant bool hero_leaf_texture_graphs [[function_constant(34)]];
 
 kernel void rypath_sobol_probe(const device sobol::Tables &tables [[buffer(0)]],
                                const device sobol::Probe *queries [[buffer(1)]],
@@ -1317,13 +1320,27 @@ struct GraphResources {
     GraphImageSampler images;
     // Share the bounded evaluator across shading, masks, and bump differences.
     // Inlining its stack at every query also overwhelms instrumented compilation.
-    __attribute__((noinline)) bool evaluate(uint root, graph_wire::Context context,
-                                            float wavelength, thread float &value) const {
+    __attribute__((noinline)) bool evaluate_full(uint root, graph_wire::Context context,
+                                                 float wavelength, thread float &value) const {
         if (!graph_enabled)
             return false;
         return rypath::texture_graph::evaluate(nodes, parameters->node_count, knots,
                                                parameters->knot_count, root, context, wavelength,
                                                images, GraphRgbSampler{images.spectra}, value);
+    }
+    bool evaluate(uint root, graph_wire::Context context, float wavelength,
+                  thread float &value) const {
+        // The host proves every uploaded node is a known leaf. A specialized
+        // fast PSO has no reachable call to the 64-frame interpreter.
+        if (is_function_constant_defined(hero_leaf_texture_graphs) ? hero_leaf_texture_graphs
+                                                                   : false) {
+            if (!graph_enabled)
+                return false;
+            return rypath::texture_graph::evaluate_root_leaf(
+                nodes, parameters->node_count, knots, parameters->knot_count, root, context,
+                wavelength, images, GraphRgbSampler{images.spectra}, value);
+        }
+        return evaluate_full(root, context, wavelength, value);
     }
 };
 
