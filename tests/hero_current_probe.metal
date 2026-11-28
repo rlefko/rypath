@@ -276,6 +276,10 @@ kernel void rypath_hero_current_differential(device uint *out [[buffer(0)]],
     }
     out[index] = compare(original, compact, wo, wi, uc, u, 0xfedcba98u + index, mode);
 }
+// The host dispatches one independent fixture per single-thread group. Declare
+// that bound so private legacy/current preparation state is not provisioned for
+// a larger group by the compiler, particularly on the hosted virtual backend.
+[[max_total_threads_per_threadgroup(1)]]
 kernel void rypath_hero_current_preparation(
     device uint *out [[buffer(0)]], device const wire::Material *materials [[buffer(1)]],
     device const uint *data [[buffer(2)]], device const wire::SpectralKnot *knots [[buffer(3)]],
