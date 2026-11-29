@@ -2301,6 +2301,7 @@ struct FrameWavefrontBuffers {
     id<MTLBuffer> packet_hot = nil, packet_cold = nil, packet_hit = nil;
     id<MTLBuffer> hero_state = nil, hero_cold = nil;
     id<MTLBuffer> contribution_evaluation = nil, contribution_state = nil;
+    id<MTLBuffer> direct_residual = nil;
     id<MTLBuffer> enhanced_records = nil, enhanced_evaluation = nil, enhanced_suffix = nil;
     id<MTLBuffer> queue[2]{nil, nil};
     id<MTLBuffer> free_slots = nil, counters = nil, done = nil, work_list = nil, donors = nil;
@@ -2328,7 +2329,7 @@ struct FrameDuplicationPrograms {
 struct FrameAreaBuffers {
     id<MTLBuffer> duplication_config = nil, duplication_arguments = nil, duplication_counters = nil;
     id<MTLBuffer> replay = nil, leaf = nil, accumulators = nil, temporal = nil, failure = nil;
-    id<MTLBuffer> cross_targets = nil;
+    id<MTLBuffer> cross_targets = nil, direct_residual = nil;
     id<MTLBuffer> contribution_evaluation = nil;
     id<MTLBuffer> enhanced_records = nil, enhanced_evaluation = nil, enhanced_suffix = nil;
     id<MTLBuffer> donors = nil, motion_config = nil, motion_counters = nil, motion_arguments = nil;
@@ -3177,7 +3178,7 @@ struct FrameSession::Impl {
             return error;
         wavefront = std::make_shared<FrameWavefrontPrograms>();
         auto handshake =
-            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v23", error);
+            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v24", error);
         if (handshake == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(wavefront_wire::Contract)
@@ -3302,6 +3303,17 @@ struct FrameSession::Impl {
             [transport_constants setConstantValue:&leaf_texture_graphs
                                              type:MTLDataTypeBool
                                           atIndex:wavefront_wire::leaf_texture_graphs_constant];
+        bool direct_split_capability = false;
+        for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
+            direct_split_capability |= value.index == wavefront_wire::direct_split_constant &&
+                                       value.type == MTLDataTypeBool;
+        if (config.enhanced_direct_split && !direct_split_capability)
+            return "Selected Metal shade kernel lacks direct split capability";
+        const bool direct_split = config.enhanced_direct_split;
+        if (direct_split_capability)
+            [transport_constants setConstantValue:&direct_split
+                                             type:MTLDataTypeBool
+                                          atIndex:wavefront_wire::direct_split_constant];
         [transport_constants setConstantValue:&contribution
                                          type:MTLDataTypeBool
                                       atIndex:wavefront_wire::contribution_mode_constant];
@@ -3461,7 +3473,7 @@ struct FrameSession::Impl {
         slot_bytes += work_list_bytes;
         if (slot_bytes > std::numeric_limits<std::uint64_t>::max() - sizeof(motion_wire::Donor))
             return "Wavefront donor sentinel byte count overflow";
-        slot_bytes += sizeof(motion_wire::Donor);
+        slot_bytes += sizeof(motion_wire::Donor) + 16; // Direct residual binding sentinel.
         if (slot_bytes > (std::numeric_limits<std::uint64_t>::max() - cie.length) / 2)
             return "Wavefront slots byte count overflow";
         const std::uint64_t total = 2 * std::uint64_t(slot_bytes) + cie.length;
@@ -3650,7 +3662,7 @@ struct FrameSession::Impl {
         area = std::make_shared<FrameAreaPrograms>();
         history = std::make_shared<FrameAreaHistory>();
         std::string error;
-        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v21", error);
+        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v22", error);
         if (probe == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(area_wire::Contract)
@@ -3814,7 +3826,8 @@ struct FrameSession::Impl {
              !add_bytes(workspace_bytes, duplication->argument_encoder.encodedLength)))
             return "Duplication per-slot byte count overflow";
         // Reflected Config storage exists in old modes too, without any draw.
-        if (!add_bytes(workspace_bytes, sizeof(paired::Config)))
+        if (!add_bytes(workspace_bytes, config.enhanced_direct_split ? leaf_bytes : 16) ||
+            !add_bytes(workspace_bytes, sizeof(paired::Config)))
             return "Area paired config byte count overflow";
         std::uint64_t argument_set_bytes = sizeof(area_wire::Config), all_arguments_bytes = 0;
         if (!add_bytes(argument_set_bytes, arguments_bytes) ||
@@ -3824,7 +3837,7 @@ struct FrameSession::Impl {
         // Replace the per-slot replay(32), contribution evaluation(16), and
         // Enhanced records/evaluation/suffix(48) sentinels. The latter buffers belong
         // to the history and are charged once, including in legacy Area mode.
-        constexpr std::uint64_t replaced_sentinels = 32 + 16 + 48 + sizeof(motion_wire::Donor);
+        constexpr std::uint64_t replaced_sentinels = 32 + 16 + 48 + sizeof(motion_wire::Donor) + 16;
         if (slot_bytes < replaced_sentinels)
             return "Area slot accounting underflow";
         std::uint64_t per_slot_bytes = slot_bytes - replaced_sentinels;
@@ -3958,6 +3971,8 @@ struct FrameSession::Impl {
         const auto cross_bytes = pixels * cross_target_stride;
         if (!allocate(b.replay, pixels * sizeof(rypath_replay::ReplayState)) ||
             !allocate(b.leaf, pixels * sizeof(wire::Point)) ||
+            !allocate(b.direct_residual,
+                      config.enhanced_direct_split ? pixels * sizeof(wire::Point) : 16) ||
             !allocate(b.accumulators, pixels * sizeof(area_wire::Accumulator)) ||
             !allocate(b.temporal, pixels * sizeof(area_wire::Temporal)) ||
             !allocate(b.cross_targets, cross_bytes) ||
@@ -4085,11 +4100,12 @@ struct FrameSession::Impl {
                 spatial.forward,
                 spatial.canonical,
                 config.enhanced_history_cap,
-                static_cast<std::uint32_t>(config.history_cap_policy)};
+                static_cast<std::uint32_t>(config.history_cap_policy),
+                config.enhanced_direct_split ? 1u : 0u};
             std::memcpy(b.config[index].contents, &cfg, sizeof(cfg));
             auto encoder = area->argument_encoder;
             [encoder setArgumentBuffer:b.arguments[index] offset:0];
-            const std::array<id<MTLBuffer>, 18> resources{
+            const std::array<id<MTLBuffer>, 19> resources{
                 b.config[index],
                 b.replay,
                 b.leaf,
@@ -4109,7 +4125,8 @@ struct FrameSession::Impl {
                 b.paired_config,
                 config.history_cap_policy == FrameHistoryCapPolicy::duplication
                     ? history->duplication_counts[history_source_bank]
-                    : b.failure};
+                    : b.failure,
+                b.direct_residual};
             for (NSUInteger argument = 0; argument < resources.size(); ++argument)
                 [encoder setBuffer:resources[argument] offset:0 atIndex:argument];
         }
@@ -4118,8 +4135,8 @@ struct FrameSession::Impl {
                                    id<MTLBuffer> contribution_evaluation = nil,
                                    id<MTLBuffer> enhanced_records = nil,
                                    id<MTLBuffer> enhanced_evaluation = nil,
-                                   id<MTLBuffer> enhanced_suffix = nil,
-                                   id<MTLBuffer> donors = nil) {
+                                   id<MTLBuffer> enhanced_suffix = nil, id<MTLBuffer> donors = nil,
+                                   id<MTLBuffer> direct_residual = nil) {
         auto &r = *renderer->impl_;
         if (!slot.wavefront)
             slot.wavefront = std::make_shared<FrameWavefrontBuffers>();
@@ -4134,6 +4151,8 @@ struct FrameSession::Impl {
         };
         if (donors != nil)
             b.donors = donors;
+        if (direct_residual != nil)
+            b.direct_residual = direct_residual;
         if (replay != nil)
             b.replay = replay;
         if (contribution_evaluation != nil)
@@ -4175,7 +4194,7 @@ struct FrameSession::Impl {
             !allocate(b.replay, 32) || !allocate(b.contribution_evaluation, 16) ||
             !allocate(b.enhanced_records, 16) || !allocate(b.enhanced_evaluation, 16) ||
             !allocate(b.enhanced_suffix, 16) || !allocate(b.work_list, work_list_bytes) ||
-            !allocate(b.donors, sizeof(motion_wire::Donor)) ||
+            !allocate(b.donors, sizeof(motion_wire::Donor)) || !allocate(b.direct_residual, 16) ||
             !allocate(b.contribution_state,
                       contribution ? std::size_t(config.capacity) *
                                          (config.area_path_domain == FrameAreaPathDomain::enhanced
@@ -4213,13 +4232,14 @@ struct FrameSession::Impl {
             0,
             0,
             frame_pair_compaction_enabled(config) ? 1u : 0u,
-            0};
+            0,
+            config.enhanced_direct_split ? 1u : 0u};
         std::memcpy(b.config.contents, &cfg, sizeof(cfg));
         std::memset(b.counters.contents, 0, b.counters.length);
         for (unsigned variant = 0; variant < 2; ++variant) {
             auto encoder = wavefront->argument_encoder;
             [encoder setArgumentBuffer:b.arguments[variant] offset:0];
-            const std::array<id<MTLBuffer>, 25> resources{b.config,
+            const std::array<id<MTLBuffer>, 26> resources{b.config,
                                                           b.scalar_state,
                                                           b.packet_state,
                                                           b.queue[variant],
@@ -4243,7 +4263,8 @@ struct FrameSession::Impl {
                                                           b.enhanced_evaluation,
                                                           b.enhanced_suffix,
                                                           b.work_list,
-                                                          b.donors};
+                                                          b.donors,
+                                                          b.direct_residual};
             for (NSUInteger index = 0; index < resources.size(); ++index)
                 [encoder setBuffer:resources[index] offset:0 atIndex:index];
         }
@@ -4349,7 +4370,8 @@ struct FrameSession::Impl {
                               ? static_cast<std::uint32_t>(config.contribution_replay)
                               : 0u,
                           frame_area_canonical_version(config.area_path_domain),
-                          frame_area_discovery_version(config.area_path_domain)};
+                          frame_area_discovery_version(config.area_path_domain),
+                          config.enhanced_direct_split ? 1u : 0u};
         return {};
     }
     std::string assign_suffix_context(unsigned destination_index) {
@@ -4748,8 +4770,11 @@ struct FrameSession::Impl {
                     for (unsigned op = 0; op < 3; ++op)
                         frame->info.enhanced_suffix_hits[op] += counters.suffix_hits[op];
                     frame->info.enhanced_suffix_misses += counters.suffix_misses;
-                    if (!history || area_leaf == 0)
+                    if (!history || area_leaf == 0) {
                         frame->info.fresh_candidates = pixels;
+                        if (config.enhanced_direct_split)
+                            frame->info.direct_residual_paths = counters.completed;
+                    }
                     if (!history) {
                         frame->info.status = FrameStatus::complete;
                         frame->info.gpu_time_valid = all_gpu_times_valid;
@@ -4838,7 +4863,8 @@ struct FrameSession::Impl {
                             b.packet_cold.length + b.packet_hit.length + b.hero_state.length +
                             b.hero_cold.length + b.contribution_state.length +
                             b.enhanced_records.length + b.enhanced_evaluation.length +
-                            b.enhanced_suffix.length + b.work_list.length + b.donors.length;
+                            b.enhanced_suffix.length + b.work_list.length + b.donors.length +
+                            b.direct_residual.length;
                     }
                 }
                 const bool reverse = history && area_leaf == area_wire::temporal_reverse_config &&
@@ -4892,7 +4918,8 @@ struct FrameSession::Impl {
                                     b.enhanced_records,
                                     b.enhanced_evaluation,
                                     b.enhanced_suffix,
-                                    b.work_list})
+                                    b.work_list,
+                                    b.direct_residual})
                     use_resource(buffer, read_write);
                 use_resource(b.config, MTLResourceUsageRead);
                 use_resource(b.donors, MTLResourceUsageRead);
@@ -4945,7 +4972,7 @@ struct FrameSession::Impl {
                     for (auto buffer :
                          {a.replay, a.leaf, a.accumulators, a.temporal, a.failure, a.cross_targets,
                           a.contribution_evaluation, a.enhanced_records, a.enhanced_evaluation,
-                          a.enhanced_suffix, history_destination})
+                          a.enhanced_suffix, a.direct_residual, history_destination})
                         use_resource(buffer, read_write);
                     if (duplication_programs) {
                         use_resource(a.duplication_config, MTLResourceUsageRead);
@@ -5427,6 +5454,7 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
                 coherent_film_offset(coherent_film_words(c.seed, request.sample_index));
         frame->info.leaf_texture_graphs = impl_->leaf_texture_graphs;
         frame->info.area_path_domain = c.area_path_domain;
+        frame->info.enhanced_direct_split = c.enhanced_direct_split;
         frame->info.contribution_replay = frame_area_contribution_family(c.area_path_domain)
                                               ? c.contribution_replay
                                               : FrameContributionReplay::full;
@@ -5485,7 +5513,8 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
                 impl_->history ? slot->area->enhanced_records : nil,
                 impl_->history ? slot->area->enhanced_evaluation : nil,
                 impl_->history ? slot->area->enhanced_suffix : nil,
-                impl_->history ? slot->area->donors : nil);
+                impl_->history ? slot->area->donors : nil,
+                impl_->history ? slot->area->direct_residual : nil);
             if (!result.diagnostic.empty())
                 return result;
             frame->retention->wavefront = slot->wavefront;
@@ -5884,6 +5913,18 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
         result.diagnostic = "Invalid frame estimator";
         return result;
     }
+    if (config.enhanced_direct_split &&
+        (config.estimator != FrameEstimator::area_replay ||
+         config.area_path_domain != FrameAreaPathDomain::enhanced ||
+         config.execution != FrameExecution::wavefront ||
+         config.contribution_replay != FrameContributionReplay::prefix || config.mutation_steps ||
+         config.enhanced_suffix_cache || config.enhanced_temporal_reprojection ||
+         config.area_duplication != FrameAreaDuplication::off ||
+         config.history_cap_policy != FrameHistoryCapPolicy::fixed)) {
+        result.diagnostic = "Direct split requires Enhanced prefix Area, zero mutations, "
+                            "suffix/motion/duplication off and fixed history cap";
+        return result;
+    }
     if (config.area_path_domain != FrameAreaPathDomain::summed &&
         !frame_area_contribution_family(config.area_path_domain)) {
         result.diagnostic = "Invalid Area path domain";
@@ -6017,6 +6058,8 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
         a.packet_events == b.packet_events && a.packet_layout == b.packet_layout &&
         a.estimator == b.estimator && a.coherent_film_jitter == b.coherent_film_jitter &&
         a.area_path_domain == b.area_path_domain &&
+        (a.enhanced_direct_split == b.enhanced_direct_split ||
+         (a.area_reuse == FrameAreaReuse::fresh && b.area_reuse == FrameAreaReuse::fresh)) &&
         a.contribution_replay == b.contribution_replay && a.target_scale == b.target_scale &&
         a.area_output == b.area_output && a.mutation_steps == b.mutation_steps &&
         a.mutation_policy == b.mutation_policy &&

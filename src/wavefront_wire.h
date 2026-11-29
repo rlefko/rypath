@@ -6,14 +6,15 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 23,
+    contract = 24,
     default_capacity = 65536,
     packet_layout_constant = 23,
     packet_events_constant = 24,
     contribution_mode_constant = 27,
     enhanced_mode_constant = 28,
     queued_slots_constant = 29,
-    leaf_texture_graphs_constant = 34
+    leaf_texture_graphs_constant = 34,
+    direct_split_constant = 35
 };
 enum Failure : Word {
     invalid_config = 1u,
@@ -48,7 +49,8 @@ enum Argument : Word {
     enhanced_evaluation_id,
     enhanced_suffix_id,
     work_list_id,
-    donors_id
+    donors_id,
+    direct_residual_id
 };
 struct Config {
     Word pixel_count, capacity, packet, model;
@@ -58,6 +60,7 @@ struct Config {
     Word contribution_replay; // full 0 / prefix 1; summed mode requires 0.
     Word contribution_serial_low, contribution_serial_high, compact_enhanced_pairs,
         mapped_evaluation;
+    Word direct_split = 0;
 };
 #if defined(__METAL_VERSION__)
 using Counter = metal::atomic_uint;
@@ -88,7 +91,7 @@ struct Contract {
     Word enhanced_record_bytes, enhanced_evaluation_bytes;
     Word suffix_entry_bytes, donor_bytes;
 };
-static_assert(sizeof(Config) == 64 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
+static_assert(sizeof(Config) == 68 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
                   sizeof(Contract) == 112,
               "Wavefront host/shader ABI");
 static_assert(contribution_evaluation_id == 18 && contribution_state_id == 19,

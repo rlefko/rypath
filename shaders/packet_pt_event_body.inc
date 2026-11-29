@@ -563,9 +563,12 @@
         }
         incoming = ray(origin, wi);
 #if RYPATH_PACKET_EVENT_ENHANCED
-        const auto candidate_status = hybrid_runtime::candidate(
-            r, state, current, material, context, previous_density, incoming_generation_q,
-            continuation.pdf, wi, incoming, sink, hybrid_pending);
+        const auto candidate_status =
+            sink.direct_split()
+                ? hybrid_geometry::Status::ok
+                : hybrid_runtime::candidate(r, state, current, material, context, previous_density,
+                                              incoming_generation_q, continuation.pdf, wi, incoming,
+                                              sink, hybrid_pending);
         if (candidate_status != hybrid_geometry::Status::ok) {
             sample.status = wire::invalid_arithmetic;
             break;

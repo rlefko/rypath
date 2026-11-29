@@ -43,6 +43,7 @@ struct AreaArguments {
     device const pair_atlas::Entry *paired_atlas [[id(aw::paired_atlas_id)]];
     device const pair_atlas::Config *paired_config [[id(aw::paired_config_id)]];
     device const ushort *previous_duplication_counts [[id(aw::previous_duplication_counts_id)]];
+    device const wire::Point *direct_residual [[id(aw::direct_residual_id)]];
 };
 // The existing sticky flag atomic also selects the sole record writer. Other
 // lanes never read this record; command completion precedes every host read.
@@ -127,7 +128,9 @@ inline bool area_config(constant AreaArguments &a, uint pixel) {
           !rypath_stochastic_spatial::valid({c.forward_atlas, c.canonical_atlas}))) ||
         (c.spatial_mode == 2 && c.forward_atlas != c.canonical_atlas) ||
         (!c.spatial_mode && (c.forward_atlas || c.canonical_atlas)) || c.history_cap_policy > 1 ||
-        (c.history_cap_policy && c.contribution_mode != cw::enhanced) ||
+        (c.history_cap_policy && c.contribution_mode != cw::enhanced) || c.direct_split > 1 ||
+        (c.direct_split && (c.contribution_mode != cw::enhanced || c.mutation_steps ||
+                            c.suffix_context_low || c.suffix_context_high)) ||
         c.enhanced_history_cap == 0 ||
         c.enhanced_history_cap > fixed_confidence::default_temporal_cap ||
         (c.contribution_mode != cw::enhanced &&
@@ -873,7 +876,7 @@ inline bool area_add_output(constant AreaArguments &a, uint pixel, AreaNumber sc
     a.raw_xyz[pixel] = sum;
     return true;
 }
-kernel void rypath_area_contract_v21(device aw::Contract *out [[buffer(0)]]) {
+kernel void rypath_area_contract_v22(device aw::Contract *out [[buffer(0)]]) {
     *out = {aw::contract,
             sizeof(aw::Config),
             sizeof(aw::History),
@@ -1300,6 +1303,20 @@ kernel void rypath_area_temporal_finish_duplication_v1(constant wire::Parameters
                                                        uint pixel [[thread_position_in_grid]]) {
     area_temporal_finish_body(a, pixel, AreaDuplication{&d, &p});
 }
+// The residual belongs to this completed fresh trajectory/frame slot only.
+// Never store it in the selected reservoir or carry it into later frames.
+inline bool area_add_direct_residual(constant AreaArguments &a, uint pixel) {
+    if (!a.config->direct_split)
+        return true;
+    const auto d = a.raw_xyz[pixel], r = a.direct_residual[pixel];
+    const wire::Point value{d.x + r.x, d.y + r.y, d.z + r.z};
+    if (!all(isfinite(float3(value.x, value.y, value.z)))) {
+        AREA_FAIL(a, aw::invalid_value);
+        return false;
+    }
+    a.raw_xyz[pixel] = value;
+    return true;
+}
 // Diagnostic extraction of the ACTUAL Enhanced fresh local-selected atom.
 // No history/temporal/suffix publication or extra categorical draw occurs here.
 kernel void rypath_area_fresh_finalize_v1(constant AreaArguments &a [[buffer(1)]],
@@ -1322,6 +1339,7 @@ kernel void rypath_area_fresh_finalize_v1(constant AreaArguments &a [[buffer(1)]
     if (!area_weighted_xyz(a, pixel, Z, accumulator.xyz, area_T(accumulator), weighted))
         return;
     a.raw_xyz[pixel] = weighted;
+    area_add_direct_residual(a, pixel);
 }
 
 kernel void rypath_area_spatial_begin(constant AreaArguments &a [[buffer(1)]],
@@ -1457,6 +1475,8 @@ inline void area_finalize_body(constant AreaArguments &a, uint pixel,
             return;
         a.raw_xyz[pixel] = weighted;
     }
+    if (!area_add_direct_residual(a, pixel))
+        return;
     // Output marginalization never changes the selected sample reused later.
     if (!publication.final(a, pixel, accumulator))
         return;
