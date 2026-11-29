@@ -252,8 +252,10 @@ FLOAT EXRs. Motion also captures the first and last B-hold frames. Source, sampl
 epoch, seed, estimator/mutations, dimensions and build metadata accompany captures.
 
 For a same-input history comparison, pass `--compare-reconstruction horizons`.
-The primary signed stream uses a 64-frame limit. Independent comparison streams
-use limits of 1, 8 and 16 and native MetalFX. Each signed stream uses five
+The primary signed stream caps its effective sample count at 64. At a cap of H,
+the update weight settles at 1/H, so older samples can continue to contribute
+beyond H frames. Independent comparison streams use caps of 1, 8 and 16 and
+native MetalFX. Each signed stream uses five
 spatial iterations and the requested variance policy. All streams consume the
 same completed frame before transport advances. Comparison readback and scoring
 take place outside the primary timing interval.
