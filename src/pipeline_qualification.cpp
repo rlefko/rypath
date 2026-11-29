@@ -83,6 +83,28 @@ std::string temporal_cap_value(FrameHistoryCapPolicy policy, FrameEstimator esti
         return json ? "null" : "adaptive-duplication";
     return std::to_string(frame_temporal_reuse_cap(estimator, reuse, maximum));
 }
+struct MetricRegion {
+    std::string name;
+    std::uint32_t x0, y0, x1, y1;
+};
+MetricRegion parse_metric_region(std::string_view value) {
+    const auto first = value.find(',');
+    require(first > 0 && first != std::string_view::npos, "Region requires NAME,X0,Y0,X1,Y1");
+    MetricRegion region{std::string(value.substr(0, first)), 0, 0, 0, 0};
+    value.remove_prefix(first + 1);
+    for (auto *coordinate : {&region.x0, &region.y0, &region.x1, &region.y1}) {
+        auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), *coordinate);
+        require(ec == std::errc{}, "Region coordinates must be unsigned integers");
+        value.remove_prefix(end - value.data());
+        if (coordinate != &region.y1) {
+            require(value.starts_with(','), "Region requires four comma-separated coordinates");
+            value.remove_prefix(1);
+        }
+    }
+    require(value.empty(), "Unexpected trailing region data");
+    return region;
+}
+enum class ComparisonMode { off, ablation, horizons };
 struct Options {
     std::optional<HeroWavelengthSampling> hero_wavelengths;
     FrameMutationPolicy mutation_policy = FrameMutationPolicy::automatic;
@@ -94,12 +116,13 @@ struct Options {
     bool suffix_cache = true, compact_pairs = false, temporal_reprojection = false;
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
-    bool compare_reconstruction = false;
+    ComparisonMode comparison_mode = ComparisonMode::off;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
     std::vector<int> arms{-1, 0, 1, 2, 4};
     SpectralTransportSelection spectral_transport = SpectralTransportSelection::automatic;
     fs::path scene, output_dir;
+    std::vector<MetricRegion> regions;
     std::uint32_t width = 320, height = 180, frames = 32, seeds = 8;
     std::uint32_t reference_spp = 4096, reference_batches = 8;
     std::uint32_t first_evaluation_seed_index = 0;
@@ -185,8 +208,9 @@ const char *usage =
     "  [--area-history-cap N (Enhanced maximum temporal confidence, 1 through 20)]\n"
     "  [--area-history-cap-policy fixed|duplication (default: fixed; duplication implies "
     "initial-seed)]\n"
-    "  [--compare-reconstruction on|off (same-frame signed filter ablations and native MetalFX)]\n"
+    "  [--compare-reconstruction on|off|horizons (same-frame signed filters and native MetalFX)]\n"
     "  [--area-output selected|conditional-mean (Area arms only; default: conditional-mean)]\n"
+    "  [--metric-region NAME,X0,Y0,X1,Y1 (repeatable, exclusive upper coordinates)]\n"
     "  [--first-evaluation-seed-index N (default: 0)]\n"
     "  [--motion-references anchors|every-pose (default: anchors)]\n"
     "  [--reference-spp 4096] [--reference-batches 8] [--motion-offset WORLD_X]\n"
@@ -199,11 +223,18 @@ Options parse(int argc, char **argv) {
     std::set<std::string_view> seen;
     for (int i = 1; i < argc; ++i) {
         const std::string_view key = argv[i];
-        require(seen.insert(key).second, "Duplicate qualification option");
+        require(key == "--metric-region" || seen.insert(key).second,
+                "Duplicate qualification option");
         require(i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--"),
                 "Missing qualification option value");
         const std::string_view value = argv[++i];
-        if (key == "--area-path-domain") {
+        if (key == "--metric-region") {
+            auto region = parse_metric_region(value);
+            require(std::none_of(o.regions.begin(), o.regions.end(),
+                                 [&](const auto &other) { return other.name == region.name; }),
+                    "Duplicate metric region name");
+            o.regions.push_back(std::move(region));
+        } else if (key == "--area-path-domain") {
             require(value == "summed" || value == "contribution" || value == "enhanced",
                     "Area path domain must be summed, contribution, or enhanced");
             o.area_path_domain = value == "summed"         ? FrameAreaPathDomain::summed
@@ -241,8 +272,11 @@ Options parse(int argc, char **argv) {
             else
                 require(value == "0,1,2,4", "Mutation arms must be 0, 0,1 or 0,1,2,4");
         } else if (key == "--compare-reconstruction") {
-            require(value == "on" || value == "off", "Reconstruction comparison must be on or off");
-            o.compare_reconstruction = value == "on";
+            require(value == "on" || value == "off" || value == "horizons",
+                    "Reconstruction comparison must be on, off or horizons");
+            o.comparison_mode = value == "on"         ? ComparisonMode::ablation
+                                : value == "horizons" ? ComparisonMode::horizons
+                                                      : ComparisonMode::off;
         } else if (key == "--resource-profile") {
             const auto profile = parse_resource_profile(value);
             if (!profile)
@@ -341,6 +375,9 @@ Options parse(int argc, char **argv) {
                 throw std::runtime_error("Unknown qualification option: " + std::string(key));
         }
     }
+    for (const auto &r : o.regions)
+        require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
+                "Metric region outside image");
     require(!o.scene.empty() && !o.output_dir.empty(), "--scene and --output-dir are required");
     require(o.area_reuse != FrameAreaReuse::fresh ||
                 (o.area_path_domain == FrameAreaPathDomain::enhanced &&
@@ -366,7 +403,8 @@ Options parse(int argc, char **argv) {
     require(o.history_cap_policy != FrameHistoryCapPolicy::duplication ||
                 o.area_reuse == FrameAreaReuse::full,
             "Duplication history cap requires full-reuse Enhanced Area");
-    require(!o.compare_reconstruction || o.reconstruction == ReconstructionMode::temporal,
+    require(o.comparison_mode == ComparisonMode::off ||
+                o.reconstruction == ReconstructionMode::temporal,
             "Same-frame comparison requires temporal as the primary reconstruction");
     require(o.width <= reconstruction_dimension_limit && o.height <= reconstruction_dimension_limit,
             "Qualification dimensions exceed 16384");
@@ -1028,6 +1066,48 @@ struct SeedAggregate {
 std::optional<double> gpu_time(double value, bool valid) {
     return valid && std::isfinite(value) && value >= 0 ? std::optional(value) : std::nullopt;
 }
+// Per-pixel errors are computed in signed, unexposed linear RGB. Retain both
+// area coverage and excess energy so a single hot pixel cannot masquerade as a broad patch.
+void write_regions(std::ostream &out, const Options &o, std::string_view field, const Image &image,
+                   const Image *truth) {
+    if (o.regions.empty())
+        return;
+    out << ',' << quote(field) << ":{";
+    for (const auto &r : o.regions) {
+        const auto luminance = [](const RGB &v) {
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+        };
+        double sum = 0, excess = 0, reference = 0, squared = 0;
+        std::uint32_t above = 0;
+        for (auto y = r.y0; y < r.y1; ++y) {
+            for (auto x = r.x0; x < r.x1; ++x) {
+                const auto i = std::size_t(y) * o.width + x;
+                const auto value = luminance(image[i]);
+                sum += value;
+                if (truth) {
+                    const auto expected = luminance((*truth)[i]);
+                    reference += expected;
+                    excess += std::max(0.0, value - expected);
+                    above += value > expected;
+                    for (unsigned c = 0; c < 3; ++c) {
+                        const auto delta = image[i][c] - (*truth)[i][c];
+                        squared += delta * delta;
+                    }
+                }
+            }
+        }
+        const auto count = double(r.x1 - r.x0) * (r.y1 - r.y0);
+        out << (&r == o.regions.data() ? "" : ",") << quote(r.name)
+            << ":{\"mean_y\":" << sum / count;
+        if (truth)
+            out << ",\"reference_y\":" << reference / count
+                << ",\"positive_excess_y\":" << excess / count
+                << ",\"fraction_above_reference\":" << above / count
+                << ",\"rgb_mse\":" << squared / (3 * count);
+        out << '}';
+    }
+    out << '}';
+}
 // Each variant owns a history stream for the entire seed/arm. The primary result
 // already covers history 64 with five spatial passes. Submit each remaining
 // variant the exact completed raw Frame before the transport session advances.
@@ -1068,6 +1148,7 @@ void compare_filters(std::ostream &line, std::span<ComparisonFilter> filters, co
             metric_json(line, metric(image, *truth));
         else
             line << "null";
+        write_regions(line, o, "regions", image, truth);
         line << '}';
         if (sample + 1 == o.frames) {
             auto attrs =
@@ -1133,14 +1214,28 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
     aggregate.session_startup = elapsed(startup);
     std::string atlas_digest; // Freeze the first validated immutable asset identity.
     std::unique_ptr<ReconstructionStream> reconstruction;
-    std::array<ComparisonFilter, 4> comparison{
-        {{"temporal-h1-s0",
-          {.mode = ReconstructionMode::temporal, .history_limit = 1, .spatial_iterations = 0}},
-         {"temporal-h1-s5",
-          {.mode = ReconstructionMode::temporal, .history_limit = 1, .spatial_iterations = 5}},
-         {"temporal-h64-s0",
-          {.mode = ReconstructionMode::temporal, .history_limit = 64, .spatial_iterations = 0}},
-         {"metalfx-native", {.mode = ReconstructionMode::metalfx}}}};
+    const bool horizons = o.comparison_mode == ComparisonMode::horizons;
+    std::array<ComparisonFilter, 4> comparison{{
+        {"temporal-h1-s5",
+         {.mode = ReconstructionMode::temporal, .history_limit = 1, .spatial_iterations = 5}},
+        horizons ? ComparisonFilter{"temporal-h8-s5",
+                                    {.mode = ReconstructionMode::temporal,
+                                     .history_limit = 8,
+                                     .spatial_iterations = 5}}
+                 : ComparisonFilter{"temporal-h1-s0",
+                                    {.mode = ReconstructionMode::temporal,
+                                     .history_limit = 1,
+                                     .spatial_iterations = 0}},
+        horizons ? ComparisonFilter{"temporal-h16-s5",
+                                    {.mode = ReconstructionMode::temporal,
+                                     .history_limit = 16,
+                                     .spatial_iterations = 5}}
+                 : ComparisonFilter{"temporal-h64-s0",
+                                    {.mode = ReconstructionMode::temporal,
+                                     .history_limit = 64,
+                                     .spatial_iterations = 0}},
+        {"metalfx-native", {.mode = ReconstructionMode::metalfx}},
+    }};
     for (auto &filter : comparison)
         if (filter.config.mode == ReconstructionMode::temporal)
             filter.config.spatial_variance_policy = o.variance_policy;
@@ -1352,8 +1447,10 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                 metric_json(line, *presentation);
             else
                 line << "null";
-            if (o.compare_reconstruction) {
-                const Image *truth = truth_reference ? &truth_reference->mean : nullptr;
+            const Image *truth = truth_reference ? &truth_reference->mean : nullptr;
+            write_regions(line, o, "raw_regions", raw_image, truth);
+            write_regions(line, o, "reconstructed_regions", denoised, truth);
+            if (o.comparison_mode != ComparisonMode::off) {
                 compare_filters(line, comparison, *raw, *raw_info, truth, o, output, aggregate.arm,
                                 source_id, seed_index, sample);
             }
@@ -1534,7 +1631,11 @@ struct Statistic {
 };
 std::string settings_json(const Options &o) {
     auto out = json_stream();
-    out << "{\"scene\":" << quote(o.scene.string()) << ",\"width\":" << o.width
+    out << "{\"metric_regions_xyxy_exclusive\":{";
+    for (const auto &r : o.regions)
+        out << (&r == o.regions.data() ? "" : ",") << quote(r.name) << ":[" << r.x0 << ',' << r.y0
+            << ',' << r.x1 << ',' << r.y1 << ']';
+    out << "},\"scene\":" << quote(o.scene.string()) << ",\"width\":" << o.width
         << ",\"height\":" << o.height << ",\"frames\":" << o.frames << ",\"seeds\":" << o.seeds
         << ",\"area_contract\":" << area_wire::contract
         << ",\"area_output\":" << quote(area_output_name(o.area_output))
@@ -1585,7 +1686,10 @@ std::string settings_json(const Options &o) {
         << ",\"sampler\":\"independent\",\"target_scale\":1,\"reconstruction\":"
         << quote(reconstruction_name(o.reconstruction))
         << ",\"same_frame_reconstruction_comparison\":"
-        << (o.compare_reconstruction ? "true" : "false")
+        << (o.comparison_mode != ComparisonMode::off ? "true" : "false") << ",\"comparison_mode\":"
+        << quote(o.comparison_mode == ComparisonMode::horizons   ? "horizons"
+                 : o.comparison_mode == ComparisonMode::ablation ? "on"
+                                                                 : "off")
         << ",\"reconstruction_resolution\":\"native\",\"reconstructed_output_kind\":"
         << quote(reconstructed_kind(o.reconstruction)) << ",\"reconstructed_storage\":"
         << quote(o.reconstruction == ReconstructionMode::temporal ? "signed-rgba32-float"

@@ -160,7 +160,7 @@ for key in ("--output-width", "--output-height"):
 # These errors must come from parsing, before scene/device acquisition or output reservation.
 for mode in ("none", "raw-rgb", "metalfx", "temporal"):
     flags = (("--variance-policy", "paired"), ("--variance-prefilter", "off"),
-             ("--strict-spatial-segments", "off")) if mode != "temporal" else ()
+             ("--strict-spatial-segments", "off"), ("--history-limit", "8")) if mode != "temporal" else ()
     for flag, value in flags:
         result = invoke(["--demo", "--output", "x.json", "--reconstruction", mode, flag, value])
         assert "require temporal reconstruction" in result.stderr
@@ -174,6 +174,7 @@ for policy in ("paired", "conservative"):
                          "--variance-policy", policy, "--variance-prefilter", switch])
         assert "prefilter requires center" in result.stderr
 for flag, mode, values in (
+    ("--history-limit", "temporal", ("0", "65", "-1", "8x")),
     ("--variance-policy", "temporal", ("invalid",)),
     ("--variance-prefilter", "temporal", ("yes", "1")),
     ("--strict-spatial-segments", "temporal", ("yes", "1")),

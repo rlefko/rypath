@@ -82,6 +82,7 @@ struct Options {
     bool guide_cache = false;
     rypath::SpatialVariancePolicy variance_policy = rypath::SpatialVariancePolicy::paired;
     bool variance_prefilter = false, strict_spatial_segments = false;
+    std::uint32_t history_limit = rypath::ReconstructionConfig{}.history_limit;
     rypath::MetalFXGuidePolicy metalfx_guide_policy = rypath::MetalFXGuidePolicy::primary_surface;
     float metalfx_exposure = 1;
     std::uint32_t output_width = 0, output_height = 0;
@@ -201,6 +202,7 @@ const char *usage =
     "  [--coating-proposal hero-only|shared-diffuse]\n"
     "  [--capture FLOAT.exr] [--preview IMAGE.png]\n"
     "  [--reconstruction none|raw-rgb|metalfx|temporal (default: none)]\n"
+    "  [--history-limit N (signed temporal reconstruction, 1 through 64)]\n"
     "  [--variance-policy paired|center|conservative (temporal only)]\n"
     "  [--variance-prefilter on|off (center variance only)]\n"
     "  [--strict-spatial-segments on|off (temporal only)]\n"
@@ -267,6 +269,9 @@ std::string parse(int argc, char **argv, Options &o) {
         } else if (key == "--output-height") {
             if (!integer(value, o.output_height) || !o.output_height)
                 return "invalid output height";
+        } else if (key == "--history-limit") {
+            if (!integer(value, o.history_limit) || !o.history_limit || o.history_limit > 64)
+                return "history limit must be 1 through 64";
         } else if (key == "--variance-policy") {
             if (value == "paired")
                 o.variance_policy = rypath::SpatialVariancePolicy::paired;
@@ -570,6 +575,9 @@ std::string parse(int argc, char **argv, Options &o) {
          o.estimator != rypath::FrameEstimator::area_replay ||
          o.area_path_domain != rypath::FrameAreaPathDomain::enhanced))
         return "area duplication diagnostics require wavefront Enhanced Area";
+    if (seen.contains("--history-limit") &&
+        o.reconstruction != rypath::ReconstructionMode::temporal)
+        return "signed history controls require temporal reconstruction";
     if ((seen.contains("--variance-policy") || seen.contains("--variance-prefilter") ||
          seen.contains("--strict-spatial-segments")) &&
         o.reconstruction != rypath::ReconstructionMode::temporal)
@@ -1130,6 +1138,10 @@ struct Report {
             << ",\"resource_profile\":"
             << quote(rypath::resource_profile_name(options.resource_profile))
             << ",\"reconstruction\":" << quote(reconstruction_name(options.reconstruction))
+            << ",\"signed_history_limit\":"
+            << (options.reconstruction == rypath::ReconstructionMode::temporal
+                    ? std::to_string(options.history_limit)
+                    : "null")
             << ",\"guide_cache\":" << (options.guide_cache ? "true" : "false")
             << ",\"variance_policy\":" << quote(variance_policy_name(options.variance_policy))
             << ",\"variance_prefilter\":" << (options.variance_prefilter ? "true" : "false")
@@ -1699,6 +1711,9 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
          : info.mode == rypath::ReconstructionMode::temporal ? "temporal-denoised-linear-rgb"
                                                              : "raw-rgb-color-conversion"},
         {"rypath.recon.mode", reconstruction_name(info.mode)},
+        {"rypath.recon.signed_history_limit", info.mode == rypath::ReconstructionMode::temporal
+                                                  ? std::to_string(options.history_limit)
+                                                  : "not-applicable"},
         {"rypath.output.space", "linear-srgb"},
         {"rypath.recon.exposure", precise_float(info.exposure)},
         {"rypath.frame.coating_proposal_requested",
@@ -2339,6 +2354,7 @@ int run(const Options &options) {
                                      .mode = *options.reconstruction,
                                      .output_width = options.output_width,
                                      .output_height = options.output_height,
+                                     .history_limit = options.history_limit,
                                      .metalfx_guide_policy = options.metalfx_guide_policy,
                                      .spatial_variance_policy = options.variance_policy,
                                      .strict_spatial_segments = options.strict_spatial_segments,
