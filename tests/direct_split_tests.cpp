@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "area_evaluation_context.hpp"
+#include "direct_fresh_shared.h"
 #include "direct_split_shared.h"
 #include <array>
 #include <cmath>
@@ -108,6 +109,35 @@ int main() {
         }
         need(ds::compensate(0, .25f).status == ep::Status::ok, "Black handoff rejected");
         need(ds::compensate(1, 0).status != ep::Status::ok, "Zero survival handoff accepted");
+        // Lossless48B persistence preserves exactly the original D WRS weights,
+        // including nonunit terminal chart generation density and entropy words.
+        for (unsigned token : {0u, 0xffffffffu, 0x81576123u}) {
+            auto full = ep::begin(ep::cp::make_descriptor(ep::cp::DepthMode::finite, 3).value, 1);
+            full.observed = 1; // E0 is a structural zero in D.
+            rypath_direct_fresh::State small;
+            small.observed = 1;
+            for (unsigned slot : {1u, 2u}) {
+                const ep::XYZ xyz = slot == 1 ? ep::XYZ{.25f, .5f, 1.f} : ep::XYZ{1.f, .75f, .25f};
+                const ep::reuse::Scaled h =
+                    slot == 1 ? ep::reuse::Scaled{.75f, -3} : ep::reuse::Scaled{.5f, 1};
+                const ep::reuse::Scaled hg =
+                    slot == 1 ? ep::reuse::Scaled{.5f, -4} : ep::reuse::Scaled{.5f, 1};
+                auto resumed = rypath_direct_fresh::expand(small, 3, 1);
+                auto a = ep::prepare_update(full, slot, xyz, 1, h, hg);
+                auto b = ep::prepare_update(resumed, slot, xyz, 1, h, hg);
+                for (unsigned word = 0;
+                     !a.decision.decision.complete && word < ep::er::maximum_random_words; ++word) {
+                    ep::feed_random_word(a, token + word);
+                    ep::feed_random_word(b, token + word);
+                }
+                need(ep::commit_update(full, a).status == ep::Status::ok &&
+                         ep::commit_update(resumed, b).status == ep::Status::ok,
+                     "Fixed direct selector update");
+                small = rypath_direct_fresh::pack(resumed);
+                need(ep::same_state(full, rypath_direct_fresh::expand(small, 3, 1)),
+                     "48B collector changed direct weights or payload");
+            }
+        }
         rypath::AreaPathDomainContext all, split;
         split.direct_split = 1;
         need(!rypath::same_area_path_domain_context(all, split), "History split identity omitted");

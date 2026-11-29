@@ -9,7 +9,8 @@ namespace rypath::frame_benchmark {
 inline std::string
 sampling_source_identity(std::string physical, bool shared_coating, bool coherent_film,
                          const char *selective_reuse = "full", bool direct_split = false,
-                         bool compact_direct_residual = false, unsigned selective_tile_size = 1) {
+                         bool compact_direct_residual = false, unsigned selective_tile_size = 1,
+                         bool fresh_direct_collector = false) {
     const auto bind = [&](const char *policy) {
         const auto binding = physical + policy;
         physical = digest_hex(sha256(
@@ -28,6 +29,8 @@ sampling_source_identity(std::string physical, bool shared_coating, bool coheren
     if (std::string(selective_reuse) != "full" && selective_tile_size != 1)
         bind((std::string("|frame-selective-layout-v1:") + std::to_string(selective_tile_size))
                  .c_str());
+    if (fresh_direct_collector)
+        bind("|frame-direct-collector:ordinary-v1");
     return physical;
 }
 } // namespace rypath::frame_benchmark

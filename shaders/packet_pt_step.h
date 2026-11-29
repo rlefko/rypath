@@ -234,6 +234,19 @@ inline void packet_pt_step(thread Resources &r, thread DiffuseWalk &state,
                            thread const rypath_replay::ReplayState *replay = nullptr) {
     packet_pt_step_compact_inplace(r, state, replay);
 }
+template <typename State, typename Sink>
+[[clang::always_inline]] inline void
+packet_pt_step_direct_fresh(thread Resources &r, thread State &state,
+                            thread const rypath_replay::ReplayState *replay, thread Sink &sink) {
+    static_assert(State::compact_hero, "Fresh direct events require hero transport");
+#define RYPATH_PACKET_EVENT_PRETRACED 0
+#define RYPATH_PACKET_EVENT_REUSE_CURRENT 1
+#define RYPATH_PACKET_EVENT_DIRECT_FRESH 1
+#include "packet_pt_event_body.inc"
+#undef RYPATH_PACKET_EVENT_DIRECT_FRESH
+#undef RYPATH_PACKET_EVENT_REUSE_CURRENT
+#undef RYPATH_PACKET_EVENT_PRETRACED
+}
 // Canonical Enhanced atoms omit outer transport roulette. Only the fresh sink
 // discovers atoms with its independent, accounted roulette law; coating walks
 // retain their original internal transport policy.

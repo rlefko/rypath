@@ -108,6 +108,34 @@ if (!rypath_packet_event::ready_valid(needs_hit, traced.ready)) {
 }
 rypath_bdpt::packet_pt_step_pretraced(resources, state,
                                       a.config->replay_enabled ? &replay : nullptr, traced.hit);
+#elif defined(RYPATH_PACKET_SHADE_DIRECT_FRESH)
+if (a.contribution_evaluation[owner].requested_slot != rypath_enhanced_path::fresh_slot) {
+    wavefront_fail(a, wf::invalid_sample);
+    return;
+}
+if (state.count < 3u) {
+    auto collected = reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot];
+    rypath_direct_fresh_runtime::Sink sink{collected, a.cie, p, *a.config, owner,
+                                           a.enhanced_records, a.enhanced_evaluation};
+    rypath_bdpt::packet_pt_step_direct_fresh(resources, state, &replay, sink);
+    if (collected.failed) {
+        wavefront_fail(a, wf::invalid_sample);
+        return;
+    }
+    if (state.count >= 3u || state.complete) {
+        float3 direct;
+        rypath::contribution_wire::Evaluation evaluated;
+        if (!sink.finish(direct, evaluated)) {
+            wavefront_fail(a, wf::invalid_sample);
+            return;
+        }
+        a.contribution_evaluation[owner] = evaluated;
+        a.raw_xyz[owner] = {direct.x, direct.y, direct.z};
+    }
+    reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot] = collected;
+} else {
+    rypath_bdpt::packet_pt_step(resources, state, &replay);
+}
 #elif RYPATH_PACKET_SHADE_EVENTS == 1
 #if RYPATH_PACKET_SHADE_HERO && !RYPATH_PACKET_SHADE_SEPARATED
 if (wavefront_enhanced() && !wavefront_selective_pt(a, owner)) {
@@ -235,7 +263,10 @@ if (state.complete) {
         a.contribution_evaluation[pixel] = evaluated;
     }
 #endif
-#if defined(RYPATH_PACKET_SHADE_DIRECT_RESIDUAL)
+#if defined(RYPATH_PACKET_SHADE_DIRECT_FRESH)
+    a.direct_residual[pixel] = {value.x, value.y, value.z};
+    wavefront_publish(a, pixel, float3(0), false, true);
+#elif defined(RYPATH_PACKET_SHADE_DIRECT_RESIDUAL)
     const auto prefix = a.direct_residual[pixel];
     value += float3(prefix.x, prefix.y, prefix.z);
     if (!all(isfinite(value))) {

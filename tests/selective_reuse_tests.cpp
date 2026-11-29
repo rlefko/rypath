@@ -59,6 +59,11 @@ int main() {
         need(!valid(Mode(5)), "invalid policy");
         auto base = rypath::frame_benchmark::sampling_source_identity("physical", false, false);
         need(base == "physical", "default identity stable");
+        const auto collector = rypath::frame_benchmark::sampling_source_identity(
+            "physical", false, false, "full", true, false, 1, true);
+        need(collector != rypath::frame_benchmark::sampling_source_identity(
+                              "physical", false, false, "full", true, false),
+             "Collector identity must distinguish the ordinary-path direct policy");
         need(rypath::frame_benchmark::sampling_source_identity("physical", false, false,
                                                                "eighth") != base,
              "mask identity bound");

@@ -10,6 +10,7 @@
 #include "checkpoint_contract.h"
 #include "coherent_film_jitter.hpp"
 #include "diffuse_event_eligibility.hpp"
+#include "direct_fresh_shared.h"
 #include "enhanced_duplication_wire.h"
 #include "enhanced_motion_host.hpp"
 #include "enhanced_wire.h"
@@ -2336,7 +2337,7 @@ struct FrameWavefrontBuffers {
 };
 struct FrameWavefrontPrograms {
     id<MTLComputePipelineState> reset = nil, initialize = nil, trace = nil, shade = nil;
-    id<MTLComputePipelineState> direct_residual_shade = nil;
+    id<MTLComputePipelineState> direct_residual_shade = nil, direct_fresh_shade = nil;
     id<MTLComputePipelineState> prepare_refill = nil, refill = nil, advance = nil;
     id<MTLComputePipelineState> admit_all_pixels = nil, finalize_admission = nil;
     id<MTLIntersectionFunctionTable> trace_table = nil, shade_table = nil;
@@ -3147,6 +3148,7 @@ struct FrameSession::Impl {
             const auto original_leaf = leaf_texture_graphs;
             config.enhanced_direct_split = false;
             config.compact_direct_residual = false;
+            config.fresh_direct_collector = false;
             config.estimator = FrameEstimator::independent;
             config.area_path_domain = FrameAreaPathDomain::summed;
             config.contribution_replay = FrameContributionReplay::full;
@@ -3227,7 +3229,7 @@ struct FrameSession::Impl {
             return error;
         wavefront = std::make_shared<FrameWavefrontPrograms>();
         auto handshake =
-            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v28", error);
+            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v31", error);
         if (handshake == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(wavefront_wire::Contract)
@@ -3274,7 +3276,9 @@ struct FrameSession::Impl {
             contract.enhanced_record_bytes != sizeof(enhanced_wire::Record) ||
             contract.enhanced_evaluation_bytes != sizeof(enhanced_wire::Evaluation) ||
             contract.suffix_entry_bytes != sizeof(rypath_enhanced_suffix_tape::Entry) ||
-            contract.donor_bytes != sizeof(motion_wire::Donor))
+            contract.donor_bytes != sizeof(motion_wire::Donor) ||
+            contract.direct_fresh_state_bytes != sizeof(rypath_direct_fresh::State) ||
+            contract.direct_fresh_state_alignment != alignof(rypath_direct_fresh::State))
             return "Metal wavefront shader contract mismatch; rebuild the metallib";
         // Verify the actual selected packet entry before reporting any policy
         // as effective. Older/unrelated libraries must not silently ignore the
@@ -3486,6 +3490,32 @@ struct FrameSession::Impl {
                                                 transport_constants);
         if (wavefront->shade == nil)
             return error;
+        if (config.fresh_direct_collector) {
+            auto declaration =
+                [library newFunctionWithName:@"rypath_wavefront_shade_direct_fresh_v1"];
+            bool capable = false;
+            for (MTLFunctionConstant *value in declaration.functionConstantsDictionary.allValues)
+                capable |= value.index == wavefront_wire::direct_fresh_constant &&
+                           value.type == MTLDataTypeBool;
+            if (!capable)
+                return "Metal shade kernel lacks fresh direct collector capability";
+            MTLFunctionConstantValues *fresh_constants = [transport_constants copy];
+            const bool off = false, on = true;
+            [fresh_constants setConstantValue:&off
+                                         type:MTLDataTypeBool
+                                      atIndex:wavefront_wire::contribution_mode_constant];
+            [fresh_constants setConstantValue:&off
+                                         type:MTLDataTypeBool
+                                      atIndex:wavefront_wire::enhanced_mode_constant];
+            [fresh_constants setConstantValue:&on
+                                         type:MTLDataTypeBool
+                                      atIndex:wavefront_wire::direct_fresh_constant];
+            wavefront->direct_fresh_shade =
+                metal::load_pipeline(r.device, library, @"rypath_wavefront_shade_direct_fresh_v1",
+                                     error, intersection, fresh_constants);
+            if (wavefront->direct_fresh_shade == nil)
+                return error;
+        }
         if (config.compact_direct_residual) {
             MTLFunctionConstantValues *residual_constants = [transport_constants copy];
             const bool off = false;
@@ -3509,8 +3539,9 @@ struct FrameSession::Impl {
         }
         for (auto pipeline :
              {wavefront->reset, wavefront->initialize, wavefront->trace, wavefront->shade,
-              wavefront->direct_residual_shade, wavefront->prepare_refill, wavefront->refill,
-              wavefront->advance, wavefront->admit_all_pixels, wavefront->finalize_admission})
+              wavefront->direct_residual_shade, wavefront->direct_fresh_shade,
+              wavefront->prepare_refill, wavefront->refill, wavefront->advance,
+              wavefront->admit_all_pixels, wavefront->finalize_admission})
             if (pipeline != nil && config.group_width > metal::group_width(r.device, pipeline))
                 return "Wavefront group width exceeds a pipeline or device limit";
         auto function =
@@ -4356,7 +4387,8 @@ struct FrameSession::Impl {
             config.enhanced_direct_split ? 1u : 0u,
             static_cast<std::uint32_t>(config.selective_reuse),
             0,
-            config.compact_direct_residual ? 1u : 0u};
+            config.compact_direct_residual ? 1u : 0u,
+            config.fresh_direct_collector ? 1u : 0u};
         std::memcpy(b.config.contents, &cfg, sizeof(cfg));
         std::memset(b.counters.contents, 0, b.counters.length);
         for (unsigned variant = 0; variant < 2; ++variant) {
@@ -4497,7 +4529,8 @@ struct FrameSession::Impl {
                           frame_area_canonical_version(config.area_path_domain),
                           frame_area_discovery_version(config.area_path_domain),
                           config.enhanced_direct_split ? 1u : 0u,
-                          config.compact_direct_residual ? 1u : 0u};
+                          config.compact_direct_residual ? 1u : 0u,
+                          config.fresh_direct_collector ? 1u : 0u};
         return {};
     }
     std::string assign_suffix_context(unsigned destination_index) {
@@ -5050,6 +5083,8 @@ struct FrameSession::Impl {
                 wavefront_config->direct_split = !selective_pt_part && config.enhanced_direct_split;
                 wavefront_config->compact_direct_residual =
                     !selective_pt_part && config.compact_direct_residual;
+                wavefront_config->fresh_direct_collector =
+                    !selective_pt_part && config.fresh_direct_collector;
                 const bool selective_fresh = frame_selective_compact(config) && history &&
                                              area_leaf == 0 && !area_finalizing;
                 wavefront_config->selective_fresh = history && area_leaf == 0 && !area_finalizing;
@@ -5371,7 +5406,10 @@ struct FrameSession::Impl {
                     if (programs->direct_residual_shade && area_leaf == 0)
                         full(programs->direct_residual_shade, nil,
                              "wavefront.direct_residual_shade");
-                    full(programs->shade, programs->shade_table, "wavefront.shade");
+                    if (programs->direct_fresh_shade && area_leaf == 0)
+                        full(programs->direct_fresh_shade, nil, "wavefront.direct_fresh_shade");
+                    else
+                        full(programs->shade, programs->shade_table, "wavefront.shade");
                     generic(programs->prepare_refill, 1, false, "wavefront.prepare_refill");
                     generic(programs->refill, 0, true, "wavefront.refill");
                     generic(programs->advance, 1, false, "wavefront.advance");
@@ -5672,6 +5710,10 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
         frame->info.area_path_domain = c.area_path_domain;
         frame->info.enhanced_direct_split = c.enhanced_direct_split;
         frame->info.compact_direct_residual = c.compact_direct_residual;
+        frame->info.fresh_direct_collector = c.fresh_direct_collector;
+        frame->info.direct_collector_law = c.fresh_direct_collector ? 1u : 0u;
+        frame->info.direct_collector_state_bytes =
+            c.fresh_direct_collector ? sizeof(rypath_direct_fresh::State) : 0u;
         frame->info.contribution_replay = frame_area_contribution_family(c.area_path_domain)
                                               ? c.contribution_replay
                                               : FrameContributionReplay::full;
@@ -6148,6 +6190,13 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
     if (config.estimator != FrameEstimator::independent &&
         config.estimator != FrameEstimator::area_replay) {
         result.diagnostic = "Invalid frame estimator";
+        return result;
+    }
+    if (config.fresh_direct_collector &&
+        (!config.enhanced_direct_split || config.compact_direct_residual ||
+         config.compact_enhanced_pairs || config.selective_reuse != rypath_selective::Mode::full)) {
+        result.diagnostic =
+            "Fresh direct collector requires direct split, full coverage and uncompressed pairs";
         return result;
     }
     if (config.compact_direct_residual && !config.enhanced_direct_split) {

@@ -105,6 +105,16 @@ void direct_split_identity_controls() {
     check(!valid_frame_qualification_identity(c, f, 6), "Ignored compact continuation rejected");
     f.compact_direct_residual = true;
     check(valid_frame_qualification_identity(c, f, 6), "Compact continuation identity accepted");
+    c.compact_direct_residual = f.compact_direct_residual = false;
+    c.fresh_direct_collector = true;
+    check(!valid_frame_qualification_identity(c, f, 6), "Missing collector receipt rejected");
+    f.fresh_direct_collector = true;
+    f.direct_collector_law = 1;
+    f.direct_collector_state_bytes = 48;
+    check(valid_frame_qualification_identity(c, f, 6), "Collector law/state identity accepted");
+    f.direct_collector_state_bytes = 292;
+    check(!valid_frame_qualification_identity(c, f, 6), "Generic fresh sidecar rejected");
+    f.direct_collector_state_bytes = 48;
     f.direct_residual_paths = 12;
     check(!valid_frame_qualification_identity(c, f, 6), "Second residual trajectory rejected");
     f.direct_residual_paths = 0;
@@ -113,6 +123,10 @@ void direct_split_identity_controls() {
     c.selective_reuse = f.selective_reuse = rypath_selective::Mode::eighth;
     f.selective_area_pixels = 2;
     f.direct_residual_paths = 2;
+    check(!valid_frame_qualification_identity(c, f, 6), "Selective ordinary collector rejected");
+    c.fresh_direct_collector = f.fresh_direct_collector = false;
+    f.direct_collector_law = f.direct_collector_state_bytes = 0;
+    c.compact_direct_residual = f.compact_direct_residual = true;
     check(valid_frame_qualification_identity(c, f, 6), "Compact selective residual count accepted");
     f.direct_residual_paths = 6;
     check(!valid_frame_qualification_identity(c, f, 6), "Inactive residual count rejected");

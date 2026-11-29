@@ -121,7 +121,7 @@ pixels run complete ordinary PT, skip the residual shader and restore their own
 sum at finalization. Active pixels run D plus their one fresh residual, with no
 coverage-probability division. The residual-path receipt counts active pixels.
 Executed continuation and selection policies are bound into capture metadata and
-sampling identity. The combined selective execution ABI uses an 80-byte wavefront config and
+sampling identity. The combined selective execution ABI uses an 84-byte wavefront config and
 a 136-byte Area config.
 
 Canonical discovery uses unmodified physical beta to choose every depth>1 gate.
@@ -142,3 +142,51 @@ exact active residual counts, repeated frames, four masks, camera/epoch resets,
 and shared-AS canonical/compact direct-history equality. Portable identity and
 entrypoint checks pass; strict integrated GPU execution remains pending until its
 serialized hardware receipt completes.
+
+## Ordinary-path fresh collector experiment
+
+`--area-direct-continuation collector` keeps D={N0,E1} and the original bounded
+import evaluator, but follows ordinary hero PT for its one fresh trajectory.
+N0 and E1 both arrive before any nontrivial outer roulette gate: depth1 does not
+roulette, and E1 uses arrival beta frozen before depth2 future roulette. Their
+selector therefore uses arrival probability one, the same scaled targets,
+terminal-chart generation densities, and deterministic WRS entropy as canonical
+D. N0 retains its owned light endpoint; E1 uses the generic record. Primary
+emission, delta or nonconnectible N0, and finite-depth omissions remain fixed
+parts of the domain rather than selecting a domain from measured radiance.
+
+The ordinary walker collects N0/E1 separately and accumulates all complementary
+spectral contributions exactly once. It never subtracts D from a complete sum.
+Future roulette and represented spectral/BSDF PDFs follow the existing ordinary
+hero model, including that model's floating arithmetic. The residual projection
+and D readout merge only at Area finalization before reconstruction. Sharing a
+prefix correlates these contributions but does not duplicate either domain.
+
+Fresh suspension stores 48 bytes: scaled score sum and selected target, selected
+XYZ and chart density, selected slot, observation count and failure state. It
+carries no discovery survival product, 156-byte hybrid state, predecessor,
+certificate or suffix tape. The same per-slot arena still allocates 292 bytes for
+later imported evaluations; 48 bytes describes fresh traffic/state, not a smaller
+allocation. After E1, the fresh shader uses ordinary PT without reading that
+sidecar. The D leaf/ready receipt is private until the full walk claims completion
+once. There is one shade dispatch per round, replacing the compact variant's
+separate initial/residual dispatches. These changes are a performance hypothesis.
+
+The collector is a separate opt-in sampling policy with collector law 1 and
+source/history identity. Canonical remains the default; compact remains a
+separate oracle. The prototype uses function constant 40 and wavefront contract 31
+(84-byte config and 120-byte handshake), together with Area contract 24. It supports full
+pixel coverage and rejects simultaneous compact continuation, mutations,
+suffix caching, reprojection, duplication or pair admission. It does not add
+coherent-film support to Area. Existing independently sampled filter/lens rays
+retain their primary replay coordinates.
+
+Portable controls preserve every selector field through 48-byte suspension for
+nonunit chart/generation densities and multiple entropy streams. Native controls
+cover depth 0/1/2/3, zero/primary/sky, delta/nonconnectible N0, ordinary roulette
+kill/survive, exact direct histories on shared acceleration structures, retained
+frames/session destruction, and nontrivial filters/lenses. The first targeted
+Release build and five focused CPU checks pass. Frozen strict GPU controls and
+native 540 ABBA screens are pending under
+`.cache/validation/direct-collector-001/` in the direct worktree. No quality or
+speed acceptance is claimed.

@@ -3,6 +3,7 @@
 // Included after render.metal's scalar and packet definitions, never compiled separately.
 #include "../src/wavefront_wire.h"
 #include "contribution_sink.h"
+#include "direct_fresh_sink.h"
 #include "enhanced_sink.h"
 #include "frame_sensor.h"
 #include "packet_event_gate.h"
@@ -89,7 +90,10 @@ inline bool wavefront_failed(constant WavefrontArguments &a) {
 }
 inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
-    return c.compact_direct_residual <= 1 && (!c.compact_direct_residual || c.direct_split) &&
+    return c.fresh_direct_collector <= 1 &&
+           (!c.fresh_direct_collector || (c.direct_split && !c.compact_direct_residual &&
+                                          c.selective_reuse == 0 && !c.compact_enhanced_pairs)) &&
+           c.compact_direct_residual <= 1 && (!c.compact_direct_residual || c.direct_split) &&
            c.direct_split <= 1 && (!c.direct_split || wavefront_enhanced()) && c.pixel_count > 0 &&
            c.capacity > 0 && c.capacity <= wf::default_capacity && c.packet <= 2 &&
            (c.model == wire::demo_model || c.model == wire::pbrt_model) && c.group_width > 0 &&
@@ -460,14 +464,26 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
     if (wavefront_enhanced()) {
         const auto request = a.contribution_evaluation[pixel];
         const auto owned = a.enhanced_evaluation[pixel];
-        const auto state = rypath_enhanced_runtime::begin(request, *a.config, pixel, owned);
-        reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot] =
-            state;
-        if (state.failed ||
-            (a.config->compact_enhanced_pairs &&
-             request.requested_slot == rypath::contribution_wire::enhanced_null_slot)) {
-            wavefront_fail(a, wf::invalid_sample);
-            return;
+        if (a.config->fresh_direct_collector &&
+            request.requested_slot == rypath_enhanced_path::fresh_slot) {
+            if (!rypath_enhanced_runtime::pending_owned(owned, a.config->pixel_count, pixel,
+                                                        true) ||
+                request.ready || request.selected_slot != rypath_enhanced_path::fresh_slot ||
+                as_type<uint>(request.normalizer)) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
+            reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot] = {};
+        } else {
+            const auto state = rypath_enhanced_runtime::begin(request, *a.config, pixel, owned);
+            reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot] =
+                state;
+            if (state.failed ||
+                (a.config->compact_enhanced_pairs &&
+                 request.requested_slot == rypath::contribution_wire::enhanced_null_slot)) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
         }
         wavefront_clear_owned_suffix(a, pixel, request, owned);
         if (request.requested_slot == rypath::contribution_wire::enhanced_null_slot)
@@ -519,7 +535,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v28(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v31(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),
@@ -547,7 +563,9 @@ kernel void rypath_wavefront_contract_v28(device wf::Contract *out [[buffer(0)]]
             sizeof(rypath::enhanced_wire::Record),
             sizeof(rypath::enhanced_wire::Evaluation),
             sizeof(rypath_enhanced_suffix_tape::Entry),
-            sizeof(rypath::enhanced_motion_wire::Donor)};
+            sizeof(rypath::enhanced_motion_wire::Donor),
+            sizeof(rypath_direct_fresh::State),
+            alignof(rypath_direct_fresh::State)};
 }
 kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
                                    uint lane [[thread_position_in_grid]]) {
@@ -960,6 +978,25 @@ rypath_wavefront_shade_packet_split(RYPATH_WAVEFRONT_PARAMETERS(instance_acceler
 #undef RYPATH_PACKET_SHADE_PRETRACED
 #undef RYPATH_PACKET_SHADE_EVENTS
 #undef RYPATH_PACKET_SHADE_SEPARATED
+}
+
+kernel void rypath_wavefront_shade_direct_fresh_v1(
+    RYPATH_WAVEFRONT_PARAMETERS(instance_acceleration_structure)) {
+    if (!rypath_direct_fresh_runtime::enabled(a.config->fresh_direct_collector)) {
+        wavefront_fail(a, wf::invalid_config);
+        return;
+    }
+#define RYPATH_PACKET_SHADE_DIRECT_FRESH 1
+#define RYPATH_PACKET_SHADE_HERO 1
+#define RYPATH_PACKET_SHADE_SEPARATED 0
+#define RYPATH_PACKET_SHADE_EVENTS 1
+#define RYPATH_PACKET_SHADE_PRETRACED 0
+#include "packet_shade_body.inc"
+#undef RYPATH_PACKET_SHADE_PRETRACED
+#undef RYPATH_PACKET_SHADE_EVENTS
+#undef RYPATH_PACKET_SHADE_SEPARATED
+#undef RYPATH_PACKET_SHADE_HERO
+#undef RYPATH_PACKET_SHADE_DIRECT_FRESH
 }
 
 // Fresh complementary transport only. A preceding direct-domain event closes

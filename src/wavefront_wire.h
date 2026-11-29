@@ -6,7 +6,7 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 28,
+    contract = 31,
     default_capacity = 65536,
     packet_layout_constant = 23,
     packet_events_constant = 24,
@@ -15,9 +15,10 @@ enum : Word {
     queued_slots_constant = 29,
     leaf_texture_graphs_constant = 34,
     direct_split_constant = 35,
-    selective_reuse_constant = 37,
     direct_continuation_constant = 36,
-    selective_pt_bundle_constant = 38
+    selective_reuse_constant = 37,
+    selective_pt_bundle_constant = 38,
+    direct_fresh_constant = 40
 };
 enum Failure : Word {
     invalid_config = 1u,
@@ -68,6 +69,7 @@ struct Config {
     Word direct_split = 0;
     Word selective_reuse = 0, selective_fresh = 0;
     Word compact_direct_residual = 0;
+    Word fresh_direct_collector = 0;
 };
 #if defined(__METAL_VERSION__)
 using Counter = metal::atomic_uint;
@@ -97,9 +99,10 @@ struct Contract {
     Word enhanced_state_bytes, enhanced_state_alignment;
     Word enhanced_record_bytes, enhanced_evaluation_bytes;
     Word suffix_entry_bytes, donor_bytes;
+    Word direct_fresh_state_bytes, direct_fresh_state_alignment;
 };
-static_assert(sizeof(Config) == 80 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
-                  sizeof(Contract) == 112,
+static_assert(sizeof(Config) == 84 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
+                  sizeof(Contract) == 120,
               "Wavefront host/shader ABI");
 static_assert(contribution_evaluation_id == 18 && contribution_state_id == 19,
               "Wavefront v17 contribution argument ABI");
@@ -125,5 +128,7 @@ static_assert(__builtin_offsetof(rypath::wavefront_wire::Counters, queued_slots_
 
 static_assert(__builtin_offsetof(rypath::wavefront_wire::Config, direct_split) == 64 &&
                   __builtin_offsetof(rypath::wavefront_wire::Config, selective_reuse) == 68 &&
-                  __builtin_offsetof(rypath::wavefront_wire::Config, compact_direct_residual) == 76,
-              "Wavefront v28 preserves combined direct and selective fields");
+                  __builtin_offsetof(rypath::wavefront_wire::Config, compact_direct_residual) ==
+                      76 &&
+                  __builtin_offsetof(rypath::wavefront_wire::Config, fresh_direct_collector) == 80,
+              "Wavefront v31 preserves combined direct and selective fields");

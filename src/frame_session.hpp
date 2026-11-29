@@ -234,6 +234,7 @@ struct FrameConfig {
     // Experimental fixed D={N0,E1}; complement comes from the same fresh trajectory.
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
+    bool fresh_direct_collector = false;
     // Experimental admission of nonnull Enhanced requests; all fresh owners run.
     bool compact_enhanced_pairs = false;
     // Fresh extraction ends before temporal/spatial reuse and publishes no history.
@@ -351,7 +352,9 @@ struct FrameInfo {
     FrameAreaDuplicationInfo duplication{};
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
+    bool fresh_direct_collector = false;
     std::uint64_t direct_residual_paths = 0;
+    std::uint32_t direct_collector_law = 0, direct_collector_state_bytes = 0;
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     std::uint32_t contribution_depth = 0;

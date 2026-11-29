@@ -99,7 +99,13 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     if (f.status != FrameStatus::complete || f.width != c.width || f.height != c.height ||
         f.completed_samples != n)
         return fail("Qualification frame completion/dimensions mismatch");
-    if (f.compact_direct_residual != c.compact_direct_residual ||
+    if (f.fresh_direct_collector != c.fresh_direct_collector ||
+        f.direct_collector_law != (c.fresh_direct_collector ? 1u : 0u) ||
+        f.direct_collector_state_bytes != (c.fresh_direct_collector ? 48u : 0u) ||
+        (c.fresh_direct_collector &&
+         (!c.enhanced_direct_split || c.compact_direct_residual || c.compact_enhanced_pairs ||
+          c.selective_reuse != rypath_selective::Mode::full)) ||
+        f.compact_direct_residual != c.compact_direct_residual ||
         (c.compact_direct_residual && !c.enhanced_direct_split) ||
         f.enhanced_direct_split != c.enhanced_direct_split ||
         f.direct_residual_paths !=
