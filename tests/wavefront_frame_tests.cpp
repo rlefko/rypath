@@ -444,6 +444,8 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
             }
         }
         auto changed = FrameCamera{.camera = scene.camera, .raster_camera = scene.raster_camera};
+        if (!changed.raster_camera)
+            throw std::runtime_error("Selective motion fixture requires a raster camera");
         changed.raster_camera->origin.x += policy == rypath_selective::Mode::guide ? 100.f : .1f;
         auto moved =
             candidate->submit({.sample_index = sample_index, .epoch = 73, .camera = changed});

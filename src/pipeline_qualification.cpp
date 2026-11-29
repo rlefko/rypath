@@ -1115,8 +1115,11 @@ std::vector<Population> selective_populations(const Options &o) {
         }
     return result;
 }
-void selective_population_json(std::ostream &out, const Image &raw, const Image &reconstructed,
-                               const Image &reference, const std::vector<Population> &populations) {
+struct PopulationImages {
+    const Image &raw, &reconstructed, &reference;
+};
+void selective_population_json(std::ostream &out, const PopulationImages &images,
+                               const std::vector<Population> &populations) {
     out << "{\"boundary_radius_pixels\":2,\"boundary_metric\":\"Chebyshev; raster outside "
            "ignored\",\"regions\":{";
     bool first = true;
@@ -1124,19 +1127,19 @@ void selective_population_json(std::ostream &out, const Image &raw, const Image 
         out << (first ? "" : ",") << quote(name) << ":{\"pixels\":" << indices.size();
         first = false;
         if (!indices.empty()) {
-            Image a, b, r;
-            a.reserve(indices.size());
-            b.reserve(indices.size());
-            r.reserve(indices.size());
+            Image raw, reconstructed, reference;
+            raw.reserve(indices.size());
+            reconstructed.reserve(indices.size());
+            reference.reserve(indices.size());
             for (auto i : indices) {
-                a.push_back(raw[i]);
-                b.push_back(reconstructed[i]);
-                r.push_back(reference[i]);
+                raw.push_back(images.raw[i]);
+                reconstructed.push_back(images.reconstructed[i]);
+                reference.push_back(images.reference[i]);
             }
             out << ",\"raw\":";
-            metric_json(out, metric(a, r));
+            metric_json(out, metric(raw, reference));
             out << ",\"reconstructed\":";
-            metric_json(out, metric(b, r));
+            metric_json(out, metric(reconstructed, reference));
         }
         out << '}';
     }
@@ -1657,7 +1660,10 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
             }
             if (truth_reference && !populations.empty()) {
                 line << ",\"selective_populations\":";
-                selective_population_json(line, raw_image, denoised, truth_reference->mean,
+                selective_population_json(line,
+                                          {.raw = raw_image,
+                                           .reconstructed = denoised,
+                                           .reference = truth_reference->mean},
                                           populations);
             }
             line << "}\n";

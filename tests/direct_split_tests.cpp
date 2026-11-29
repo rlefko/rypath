@@ -29,10 +29,13 @@ int main() {
         // outcomes and external roulette survival. Nonunit chart densities must
         // cancel; E0 always remains residual. Signed channels test cancellation.
         std::array<double, 3> expectation{}, truth{}, wrong_no_survival{};
-        for (unsigned u = 0; u < 2; ++u) {
-            const float survival = u ? .75f : .25f;
-            const ep::XYZ F[5] = {
-                {1.f + u, 2, -1}, {2, 1.f + u, 3}, {4.f + u, -1, 2}, {3, 5, -2.f - u}, {1, 2, 7}};
+        for (const float offset : {0.f, 1.f}) {
+            const float survival = offset == 0.f ? .25f : .75f;
+            const ep::XYZ F[5] = {{1.f + offset, 2, -1},
+                                  {2, 1.f + offset, 3},
+                                  {4.f + offset, -1, 2},
+                                  {3, 5, -2.f - offset},
+                                  {1, 2, 7}};
             const float h[5] = {1, .25f, 2, .5f, 1};
             const float a[5] = {1, 1, 1, survival, survival};
             double scores[2], sum = 0;

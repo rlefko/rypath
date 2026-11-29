@@ -56,6 +56,8 @@ int main() {
                  "partial block coverage counted exactly");
         }
         need(!valid_tile(0) && !valid_tile(16) && valid_tile(64), "only declared layouts admitted");
+        // Exercise the first invalid policy word from a host/shader configuration.
+        // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
         need(!valid(Mode(5)), "invalid policy");
         auto base = rypath::frame_benchmark::sampling_source_identity("physical", false, false);
         need(base == "physical", "default identity stable");
