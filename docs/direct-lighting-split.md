@@ -11,8 +11,8 @@ ordinary null reservoirs; no synthetic black sample or radiance clamp is added.
 The opt-in prototype requires Enhanced hero transport, prefix replay, zero
 mutations, suffix caching off, motion reprojection off, duplication off and a fixed
 history-cap policy. Existing finite authored depth 0 through 65 remains in force.
-The default remains full-domain Enhanced. The flag is currently exposed by the
-frame benchmark and `FrameConfig`, not the viewer or qualification CLI.
+The default remains full-domain Enhanced. The viewer, frame benchmark and qualifier expose the same split. The qualifier
+applies it to the Area arm and uses independent PT for the reference batches.
 
 ## Estimator and execution
 
@@ -121,8 +121,8 @@ pixels run complete ordinary PT, skip the residual shader and restore their own
 sum at finalization. Active pixels run D plus their one fresh residual, with no
 coverage-probability division. The residual-path receipt counts active pixels.
 Executed continuation and selection policies are bound into capture metadata and
-sampling identity. The integrated wavefront config is 80 bytes; the Area config
-remains 132 bytes.
+sampling identity. The combined selective execution ABI uses an 80-byte wavefront config and
+a 136-byte Area config.
 
 Canonical discovery uses unmodified physical beta to choose every depth>1 gate.
 The stored arrival probability is the product of the actual 24-bit dyadic gate
@@ -135,7 +135,7 @@ beta, and large surviving residuals. The floor prevents representational failure
 it does not bound estimator variance. Compact mode retains the depth2 discovery
 gate, compensates once at handoff, and thereafter uses ordinary compensated-beta
 roulette. Canonical and compact captures must be compared separately for tails.
-No observed contribution is clipped, rejected or used to change the domain split.
+The split is fixed before observing a contribution. Both estimators retain the full signed raw value.
 
 Integration checks cover inactive-pixel agreement with paired complete PT,
 exact active residual counts, repeated frames, four masks, camera/epoch resets,
