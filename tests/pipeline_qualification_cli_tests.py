@@ -290,6 +290,7 @@ def qualification_checks(executable):
             base + ["--area-contribution-replay", "prefix"],
             base + ["--area-direct-split", "sometimes"],
             base + ["--area-direct-continuation", "compact"],
+            base + ["--area-direct-continuation", "collector"],
             base + ["--area-direct-continuation", "fast"],
             base + ["--area-direct-split", "on"],
             base + ["--area-direct-split", "on", "--area-path-domain", "enhanced",
@@ -343,10 +344,31 @@ def qualification_checks(executable):
             base + ["--reconstruction", "raw-rgb"], base + ["--reconstruction", "unknown"],
             base + ["--reconstruction", "temporal", "--reconstruction", "metalfx"],
         ]
+        collector_base = base + ["--area-path-domain", "enhanced", "--area-contribution-replay", "prefix",
+                                 "--area-direct-split", "on", "--area-direct-continuation", "collector",
+                                 "--area-suffix-cache", "off", "--mutation-arms", "0"]
+        invalid += [collector_base + extra for extra in (
+            ["--area-pair-compaction", "on"],
+            ["--area-temporal-reprojection", "dual"],
+            ["--selective-reuse", "eighth", "--area-stencil", "paired-gaussian16",
+             "--area-spatial-mode", "stochastic-shared"],
+            ["--selective-execution", "compact"],
+            ["--selective-layout", "blocks64"],
+        )]
         for arguments in invalid:
             result = run(executable, arguments)
             assert result.returncode != 0 and result.stderr, arguments
             assert not destination.exists(), "Invalid options created output"
+        collector_destination = root / "collector-source-failure"
+        collector_arguments = [str(collector_destination) if item == destination else item
+                               for item in collector_base]
+        collector_result = run(executable, collector_arguments)
+        assert collector_result.returncode != 0
+        collector_report = json.loads((collector_destination / "summary.json").read_text(),
+                                      object_pairs_hook=unique_object)
+        assert collector_report["settings"]["requested_area_direct_continuation"] == "collector"
+        assert collector_report["settings"]["requested_fresh_direct_collector"] is True
+        assert not collector_report["complete"] and not list(collector_destination.glob("*.exr"))
         existing = root / "existing"
         existing.mkdir()
         sentinel = existing / "summary.json"

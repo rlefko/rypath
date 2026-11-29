@@ -24,7 +24,8 @@ struct Options {
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     bool enhanced_temporal_reprojection = false;
-    bool enhanced_direct_split = false, compact_direct_residual = false, compact_selective = false;
+    bool enhanced_direct_split = false, compact_direct_residual = false, compact_selective = false,
+         fresh_direct_collector = false;
     std::uint32_t selective_tile_size = 1;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;

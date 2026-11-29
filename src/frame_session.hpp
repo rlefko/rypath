@@ -42,6 +42,13 @@ inline constexpr const char *frame_coating_proposal_source_name(FrameCoatingProp
                                                             : "invalid";
 }
 
+inline constexpr const char *frame_direct_continuation_name(bool compact_residual,
+                                                            bool fresh_collector) {
+    if (fresh_collector)
+        return "collector";
+    return compact_residual ? "compact" : "canonical";
+}
+
 enum class FrameAreaPathDomain { summed = 0, contribution = 1, enhanced = 2 };
 inline constexpr bool frame_area_contribution_family(FrameAreaPathDomain domain) {
     return domain == FrameAreaPathDomain::contribution || domain == FrameAreaPathDomain::enhanced;

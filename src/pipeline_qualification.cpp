@@ -114,8 +114,8 @@ struct Options {
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     ResourceProfile resource_profile = ResourceProfile::standard;
     SpatialVariancePolicy variance_policy = SpatialVariancePolicy::paired;
-    bool direct_split = false, compact_direct_residual = false, suffix_cache = true,
-         compact_pairs = false, temporal_reprojection = false;
+    bool direct_split = false, compact_direct_residual = false, fresh_direct_collector = false,
+         suffix_cache = true, compact_pairs = false, temporal_reprojection = false;
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     bool progressive_raw_metrics = false;
@@ -210,7 +210,7 @@ const char *usage =
     "  [--area-reuse full|fresh (fresh requires --mutation-arms 0)]\n"
     "  [--area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)]\n"
     "  [--area-direct-split off|on (reuse first-surface direct lighting)]\n"
-    "  [--area-direct-continuation canonical|compact]\n"
+    "  [--area-direct-continuation canonical|compact|collector]\n"
     "  [--area-suffix-cache on|off] [--area-pair-compaction on|off]\n"
     "  [--area-temporal-reprojection off|dual] [--mutation-arms 0|0,1|0,1,2,4]\n"
     "  [--resource-profile standard|large] [--variance-policy paired|center|conservative]\n"
@@ -262,9 +262,10 @@ Options parse(int argc, char **argv) {
             require(value == "on" || value == "off", "Progressive raw metrics must be on or off");
             o.progressive_raw_metrics = value == "on";
         } else if (key == "--area-direct-continuation") {
-            require(value == "canonical" || value == "compact",
-                    "Area direct continuation must be canonical or compact");
+            require(value == "canonical" || value == "compact" || value == "collector",
+                    "Area direct continuation must be canonical, compact or collector");
             o.compact_direct_residual = value == "compact";
+            o.fresh_direct_collector = value == "collector";
         } else if (key == "--area-direct-split") {
             require(value == "off" || value == "on", "Area direct split must be off or on");
             o.direct_split = value == "on";
@@ -422,6 +423,11 @@ Options parse(int argc, char **argv) {
     for (const auto &r : o.regions)
         require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
                 "Metric region outside image");
+    require(!o.fresh_direct_collector ||
+                (o.direct_split && !o.compact_direct_residual && !o.compact_pairs &&
+                 !o.temporal_reprojection && o.selective_reuse == rypath_selective::Mode::full),
+            "Fresh direct collector requires full coverage, direct split, canonical residual, pair "
+            "compaction and reprojection off");
     require(!o.compact_direct_residual || o.direct_split,
             "Compact direct continuation requires direct split");
     require(!o.direct_split ||
@@ -896,12 +902,19 @@ Image reconstructed_rgb(const ReconstructionCapture &capture, std::uint64_t pixe
 using Metadata = std::vector<std::pair<std::string, std::string>>;
 Metadata metadata(const Options &o, const std::string &source, std::string kind, std::string seed,
                   std::string arm, std::uint64_t sample = 0) {
-    const bool split = o.direct_split && arm.starts_with("area-");
+    const bool area = arm.starts_with("area-");
+    const bool split = o.direct_split && area;
     return {{"rypath.qual.kind", std::move(kind)},
             {"rypath.area.direct_split", split ? "true" : "false"},
             {"rypath.area.direct_split_law", split ? "1" : "0"},
             {"rypath.area.direct_continuation",
-             split && o.compact_direct_residual ? "compact" : "canonical"},
+             rypath::frame_direct_continuation_name(split && o.compact_direct_residual,
+                                                    split && o.fresh_direct_collector)},
+            {"rypath.area.fresh_direct_collector",
+             split && o.fresh_direct_collector ? "true" : "false"},
+            {"rypath.area.direct_collector_law", split && o.fresh_direct_collector ? "1" : "0"},
+            {"rypath.area.direct_collector_state_bytes",
+             split && o.fresh_direct_collector ? "48" : "0"},
             {"rypath.qual.seed", std::move(seed)},
             {"rypath.qual.arm", std::move(arm)},
             {"rypath.frame.sample", std::to_string(sample)},
@@ -910,6 +923,11 @@ Metadata metadata(const Options &o, const std::string &source, std::string kind,
             {"rypath.frame.intersections", "native"},
             {"rypath.frame.footprint_samples", "1"},
             {"rypath.frame.source_identity", source},
+            {"rypath.frame.sampling_source_identity",
+             frame_benchmark::sampling_source_identity(
+                 source, false, false, area ? rypath_selective::name(o.selective_reuse) : "full",
+                 split, split && o.compact_direct_residual, area ? o.selective_tile_size : 1,
+                 split && o.fresh_direct_collector)},
             {"rypath.frame.source", o.scene.string()},
             {"rypath.frame.build", RYPATH_BUILD_DESCRIPTION},
             {"rypath.qual.reconstruction", reconstruction_name(o.reconstruction)},
@@ -1334,6 +1352,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
         config.enhanced_suffix_cache = o.suffix_cache;
         config.enhanced_direct_split = o.direct_split;
         config.compact_direct_residual = o.compact_direct_residual;
+        config.fresh_direct_collector = o.fresh_direct_collector;
         config.compact_enhanced_pairs = o.compact_pairs;
         config.spatial_mode = o.spatial_mode;
         config.area_reuse = o.area_reuse;
@@ -1486,7 +1505,12 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                  << ",\"area_direct_split\":"
                  << (raw_info->enhanced_direct_split ? "true" : "false")
                  << ",\"area_direct_continuation\":"
-                 << quote(raw_info->compact_direct_residual ? "compact" : "canonical")
+                 << quote(rypath::frame_direct_continuation_name(raw_info->compact_direct_residual,
+                                                                 raw_info->fresh_direct_collector))
+                 << ",\"fresh_direct_collector\":"
+                 << (raw_info->fresh_direct_collector ? "true" : "false")
+                 << ",\"direct_collector_law\":" << raw_info->direct_collector_law
+                 << ",\"direct_collector_state_bytes\":" << raw_info->direct_collector_state_bytes
                  << ",\"direct_residual_paths\":" << raw_info->direct_residual_paths
                  << ",\"fresh_candidates\":" << raw_info->fresh_candidates
                  << ",\"completed_evaluations\":" << raw_info->completed_evaluations
@@ -1517,7 +1541,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                  << quote(frame_benchmark::sampling_source_identity(
                         source_id, false, false, rypath_selective::name(raw_info->selective_reuse),
                         raw_info->enhanced_direct_split, raw_info->compact_direct_residual,
-                        raw_info->selective_tile_size))
+                        raw_info->selective_tile_size, raw_info->fresh_direct_collector))
                  << ",\"requested_area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(o.spatial_mode)) << ",\"area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(raw_info->spatial_mode))
@@ -1853,9 +1877,11 @@ std::string settings_json(const Options &o) {
         << ",\"requested_area_contribution_replay\":"
         << quote(frame_contribution_replay_name(o.contribution_replay))
         << ",\"progressive_raw_metrics\":" << (o.progressive_raw_metrics ? "true" : "false")
+        << ",\"requested_fresh_direct_collector\":" << (o.fresh_direct_collector ? "true" : "false")
         << ",\"requested_area_direct_split\":" << (o.direct_split ? "true" : "false")
         << ",\"requested_area_direct_continuation\":"
-        << quote(o.compact_direct_residual ? "compact" : "canonical")
+        << quote(rypath::frame_direct_continuation_name(o.compact_direct_residual,
+                                                        o.fresh_direct_collector))
         << ",\"requested_area_suffix_cache\":" << (o.suffix_cache ? "true" : "false")
         << ",\"requested_area_pair_compaction\":" << (o.compact_pairs ? "true" : "false")
         << ",\"requested_area_temporal_reprojection\":"

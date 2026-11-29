@@ -1279,9 +1279,8 @@ struct Report {
             << quote(rypath::frame_area_stencil_name(options.area_stencil))
             << ",\"estimator\":" << quote(estimator_name(options.estimator))
             << ",\"requested_area_direct_continuation\":"
-            << quote(options.fresh_direct_collector    ? "collector"
-                     : options.compact_direct_residual ? "compact"
-                                                       : "canonical")
+            << quote(rypath::frame_direct_continuation_name(options.compact_direct_residual,
+                                                            options.fresh_direct_collector))
             << ",\"requested_area_direct_split\":"
             << (options.enhanced_direct_split ? "true" : "false") << ",\"area_direct_split\":"
             << (area_path_domain_effective && options.enhanced_direct_split ? "true" : "false")
@@ -1866,9 +1865,9 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.frame.material_seed", std::to_string(options.material_seed)},
         {"rypath.frame.estimator", estimator_name(options.estimator)},
         {"rypath.area.direct_split", options.enhanced_direct_split ? "true" : "false"},
-        {"rypath.area.direct_continuation", options.fresh_direct_collector    ? "collector"
-                                            : options.compact_direct_residual ? "compact"
-                                                                              : "canonical"},
+        {"rypath.area.direct_continuation",
+         rypath::frame_direct_continuation_name(options.compact_direct_residual,
+                                                options.fresh_direct_collector)},
         {"rypath.area.direct_split_law", options.enhanced_direct_split ? "1" : "0"},
         {"rypath.area.direct_collector_law", options.fresh_direct_collector ? "1" : "0"},
         {"rypath.area.direct_collector_state_bytes", options.fresh_direct_collector ? "48" : "0"},

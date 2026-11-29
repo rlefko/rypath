@@ -45,7 +45,7 @@ const char *usage() {
            "  --selective-layout interleaved|blocks64  fixed screen mask layout\n"
            "  --selective-reuse full|eighth|quarter|half|guide  select the Enhanced pixel domain\n"
            "  --area-direct-split off|on  reuse first-surface direct light with a fresh residual\n"
-           "  --area-direct-continuation canonical|compact  fresh residual execution\n"
+           "  --area-direct-continuation canonical|compact|collector  fresh residual execution\n"
            "  --area-history-cap N  Enhanced temporal confidence ceiling, 1 through 20\n"
            "  --area-history-cap-policy fixed|duplication (default: fixed; duplication is biased)\n"
            "  --resource-profile standard|large (default: standard)\n"
@@ -88,6 +88,7 @@ FrameConfig frame_configuration(const Options &o) {
     c.spatial_mode = o.spatial_mode;
     c.enhanced_direct_split = o.enhanced_direct_split;
     c.compact_direct_residual = o.compact_direct_residual;
+    c.fresh_direct_collector = o.fresh_direct_collector;
     c.selective_reuse = o.selective_reuse;
     c.compact_selective = o.compact_selective;
     c.selective_tile_size = o.selective_tile_size;
@@ -220,9 +221,10 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 return "selective execution must be mixed or compact";
             o.compact_selective = value == "compact";
         } else if (key == "--area-direct-continuation") {
-            if (value != "canonical" && value != "compact")
-                return "area direct continuation must be canonical or compact";
+            if (value != "canonical" && value != "compact" && value != "collector")
+                return "area direct continuation must be canonical, compact or collector";
             o.compact_direct_residual = value == "compact";
+            o.fresh_direct_collector = value == "collector";
         } else if (key == "--area-direct-split") {
             if (value != "off" && value != "on")
                 return "area direct split must be off or on";
@@ -342,6 +344,11 @@ std::string parse_options(int argc, char **argv, Options &o) {
          o.enhanced_temporal_reprojection || o.history_cap_policy != FrameHistoryCapPolicy::fixed))
         return "selective reuse requires Enhanced paired shared Area, a fixed cap and zero "
                "mutations";
+    if (o.fresh_direct_collector &&
+        (!o.enhanced_direct_split || o.compact_direct_residual ||
+         o.selective_reuse != rypath_selective::Mode::full || o.enhanced_temporal_reprojection))
+        return "fresh direct collector requires full coverage, direct split, canonical residual "
+               "and reprojection off";
     if (o.compact_direct_residual && !o.enhanced_direct_split)
         return "compact direct continuation requires direct split";
     if (o.enhanced_direct_split &&

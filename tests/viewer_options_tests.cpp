@@ -203,6 +203,41 @@ void enhanced_configuration() {
     rejected({"--demo", "--selective-layout", "blocks16"}, "Invalid selective layout");
     require(viewer::frame_configuration(compact_options).compact_direct_residual,
             "Viewer exposes combined compact continuation");
+    const auto collector = viewer::frame_configuration(
+        accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                  "enhanced", "--area-contribution-replay", "prefix", "--mutations", "0",
+                  "--area-direct-split", "on", "--area-direct-continuation", "collector"}));
+    require(collector.fresh_direct_collector && collector.enhanced_direct_split &&
+                !collector.compact_direct_residual && !collector.compact_enhanced_pairs &&
+                collector.selective_reuse == rypath_selective::Mode::full,
+            "Viewer exposes the full-coverage ordinary-path direct collector");
+    rejected({"--demo", "--area-direct-continuation", "collector"}, "Collector needs direct split");
+    rejected({"--scene",
+              "fixture.pbrt",
+              "--estimator",
+              "area-replay",
+              "--area-path-domain",
+              "enhanced",
+              "--area-contribution-replay",
+              "prefix",
+              "--mutations",
+              "0",
+              "--area-direct-split",
+              "on",
+              "--area-direct-continuation",
+              "collector",
+              "--selective-reuse",
+              "eighth",
+              "--area-stencil",
+              "paired-gaussian16",
+              "--area-spatial-mode",
+              "stochastic-shared"},
+             "Collector rejects selective coverage");
+    rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+              "enhanced", "--area-contribution-replay", "prefix", "--mutations", "0",
+              "--area-direct-split", "on", "--area-direct-continuation", "collector",
+              "--area-temporal-reprojection", "dual"},
+             "Collector rejects reprojection");
     rejected({"--demo", "--area-direct-continuation", "compact"}, "Compact needs direct split");
     rejected({"--demo", "--area-direct-continuation", "fast"}, "Invalid continuation");
     require(!direct.compact_direct_residual, "Canonical continuation remains default");
@@ -445,6 +480,10 @@ void measurement_contracts() {
         {2, .3, .1, "static", false},   {3, .4, .1, "rotation", false},
         {4, .5, .1, "rotation", false}, {5, .6, .1, "rotation", false},
         {6, .7, .1, "rotation", false}};
+    frames[0].effective.enhanced_direct_split = true;
+    frames[0].effective.fresh_direct_collector = true;
+    frames[0].effective.direct_collector_law = 1;
+    frames[0].effective.direct_collector_state_bytes = 48;
     frames[0].effective.coherent_film_jitter = true;
     frames[0].effective.film_jitter = {.25f, -.375f};
     frames[0].effective.gpu_time_valid = true;
@@ -454,6 +493,9 @@ void measurement_contracts() {
         {0, .1, 1, true}, {1, .2, 2, true}, {1, .25, 2.5, true}, {2, .3, 3, true},
         {3, .4, 4, true}, {4, .5, 0, true}, {5, .6, 0, false}};
     const auto report = viewer::measurement_report(o, frames, drawables, "complete", 7);
+    require(report.find("\"fresh_direct_collector\":true,\"direct_collector_law\":1,\"direct_"
+                        "collector_state_bytes\":48") != std::string::npos,
+            "Viewer measurement records effective collector law and state bytes");
     require(report.find("\"film_jitter_requested\":\"independent\"") != std::string::npos &&
                 report.find("\"coherent_film_jitter\":true,\"film_jitter\":[0.25,-0.375]") !=
                     std::string::npos,
