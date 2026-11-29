@@ -113,7 +113,8 @@ struct Options {
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     ResourceProfile resource_profile = ResourceProfile::standard;
     SpatialVariancePolicy variance_policy = SpatialVariancePolicy::paired;
-    bool suffix_cache = true, compact_pairs = false, temporal_reprojection = false;
+    bool direct_split = false, suffix_cache = true, compact_pairs = false,
+         temporal_reprojection = false;
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     ComparisonMode comparison_mode = ComparisonMode::off;
@@ -200,6 +201,7 @@ const char *usage =
     "  [--area-path-domain summed|contribution|enhanced] [--area-contribution-replay full|prefix]\n"
     "  [--area-reuse full|fresh (fresh requires --mutation-arms 0)]\n"
     "  [--area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)]\n"
+    "  [--area-direct-split off|on (reuse first-surface direct lighting)]\n"
     "  [--area-suffix-cache on|off] [--area-pair-compaction on|off]\n"
     "  [--area-temporal-reprojection off|dual] [--mutation-arms 0|0,1|0,1,2,4]\n"
     "  [--resource-profile standard|large] [--variance-policy paired|center|conservative]\n"
@@ -245,6 +247,9 @@ Options parse(int argc, char **argv) {
                     "Contribution replay must be full or prefix");
             o.contribution_replay =
                 value == "full" ? FrameContributionReplay::full : FrameContributionReplay::prefix;
+        } else if (key == "--area-direct-split") {
+            require(value == "off" || value == "on", "Area direct split must be off or on");
+            o.direct_split = value == "on";
         } else if (key == "--area-suffix-cache" || key == "--area-pair-compaction") {
             require(value == "on" || value == "off", "Area execution switches must be on or off");
             (key == "--area-suffix-cache" ? o.suffix_cache : o.compact_pairs) = value == "on";
@@ -378,6 +383,13 @@ Options parse(int argc, char **argv) {
     for (const auto &r : o.regions)
         require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
                 "Metric region outside image");
+    require(!o.direct_split ||
+                (o.area_path_domain == FrameAreaPathDomain::enhanced &&
+                 o.contribution_replay == FrameContributionReplay::prefix && !o.suffix_cache &&
+                 !o.temporal_reprojection && o.history_cap_policy == FrameHistoryCapPolicy::fixed &&
+                 o.arms == std::vector<int>{-1, 0}),
+            "Direct split requires Enhanced prefix replay, zero mutations, fixed history and "
+            "suffix cache and reprojection disabled");
     require(!o.scene.empty() && !o.output_dir.empty(), "--scene and --output-dir are required");
     require(o.area_reuse != FrameAreaReuse::fresh ||
                 (o.area_path_domain == FrameAreaPathDomain::enhanced &&
@@ -825,7 +837,10 @@ Image reconstructed_rgb(const ReconstructionCapture &capture, std::uint64_t pixe
 using Metadata = std::vector<std::pair<std::string, std::string>>;
 Metadata metadata(const Options &o, const std::string &source, std::string kind, std::string seed,
                   std::string arm, std::uint64_t sample = 0) {
+    const bool split = o.direct_split && arm.starts_with("area-");
     return {{"rypath.qual.kind", std::move(kind)},
+            {"rypath.area.direct_split", split ? "true" : "false"},
+            {"rypath.area.direct_split_law", split ? "1" : "0"},
             {"rypath.qual.seed", std::move(seed)},
             {"rypath.qual.arm", std::move(arm)},
             {"rypath.frame.sample", std::to_string(sample)},
@@ -1198,6 +1213,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                                       ? FrameAreaDuplication::initial_seed
                                       : FrameAreaDuplication::off;
         config.enhanced_suffix_cache = o.suffix_cache;
+        config.enhanced_direct_split = o.direct_split;
         config.compact_enhanced_pairs = o.compact_pairs;
         config.spatial_mode = o.spatial_mode;
         config.area_reuse = o.area_reuse;
@@ -1342,6 +1358,9 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                  << ",\"pipeline_gpu_seconds\":" << optional_number(pipeline_gpu)
                  << ",\"startup_gpu_probe_unmeasured\":" << (creation ? "true" : "false")
                  << ",\"completed_samples\":" << raw_info->completed_samples
+                 << ",\"area_direct_split\":"
+                 << (raw_info->enhanced_direct_split ? "true" : "false")
+                 << ",\"direct_residual_paths\":" << raw_info->direct_residual_paths
                  << ",\"fresh_candidates\":" << raw_info->fresh_candidates
                  << ",\"completed_evaluations\":" << raw_info->completed_evaluations
                  << ",\"cached_evaluations\":" << raw_info->cached_evaluations
@@ -1659,6 +1678,7 @@ std::string settings_json(const Options &o) {
         << quote(frame_area_path_domain_name(o.area_path_domain))
         << ",\"requested_area_contribution_replay\":"
         << quote(frame_contribution_replay_name(o.contribution_replay))
+        << ",\"requested_area_direct_split\":" << (o.direct_split ? "true" : "false")
         << ",\"requested_area_suffix_cache\":" << (o.suffix_cache ? "true" : "false")
         << ",\"requested_area_pair_compaction\":" << (o.compact_pairs ? "true" : "false")
         << ",\"requested_area_temporal_reprojection\":"
