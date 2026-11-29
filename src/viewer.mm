@@ -819,6 +819,8 @@ class ViewerState {
              std::to_string(info.source.selective_pair_pixels)},
             {"rypath.area.direct_split", info.source.enhanced_direct_split ? "true" : "false"},
             {"rypath.area.direct_split_law", info.source.enhanced_direct_split ? "1" : "0"},
+            {"rypath.area.direct_continuation",
+             info.source.compact_direct_residual ? "compact" : "canonical"},
             {"rypath.area.direct_residual_paths",
              std::to_string(info.source.direct_residual_paths)},
             {"rypath.area.requested_domain", frame_area_path_domain_name(options.area_path_domain)},

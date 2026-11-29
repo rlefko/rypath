@@ -13,9 +13,9 @@ struct AreaPathDomainContext {
     float target_scale = 1;
     std::uint32_t replay = 0;
     std::uint32_t canonical_transport_version = 0, fresh_discovery_version = 0;
-    std::uint32_t direct_split = 0;
+    std::uint32_t direct_split = 0, compact_direct_residual = 0;
 };
-static_assert(sizeof(AreaPathDomainContext) == 28, "Area path-domain context has no padding");
+static_assert(sizeof(AreaPathDomainContext) == 32, "Area path-domain context has no padding");
 inline bool same_area_path_domain_context(const AreaPathDomainContext &a,
                                           const AreaPathDomainContext &b) {
     return std::memcmp(&a, &b, sizeof(a)) == 0;

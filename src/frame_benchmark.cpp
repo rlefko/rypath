@@ -68,6 +68,7 @@ struct Options {
     bool cache_temporal_evaluations = true;
     bool enhanced_suffix_cache = true;
     bool enhanced_direct_split = false;
+    bool compact_direct_residual = false;
     bool compact_enhanced_pairs = false;
     rypath::FrameAreaReuse area_reuse = rypath::FrameAreaReuse::full;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
@@ -189,6 +190,7 @@ const char *usage =
     "  [--area-duplication off|initial-seed|initial-atom|current (diagnostic only; default: off)]\n"
     "  [--mutations 0|1|2|4 (default: 1)]\n"
     "  [--area-temporal-cache on|off (exact memoization; default: on)]\n"
+    "  [--area-direct-continuation canonical|compact (experimental; default: canonical)]\n"
     "  [--area-direct-split on|off (experimental N0/E1 reuse plus fresh residual)]\n"
     "  [--area-suffix-cache on|off (Enhanced sequential suffix replay; default: on)]\n"
     "  [--selective-reuse full|eighth|quarter|half|guide (experimental Area routing)]\n"
@@ -389,6 +391,10 @@ std::string parse(int argc, char **argv, Options &o) {
             if (value != "on" && value != "off")
                 return "area suffix cache must be on or off";
             o.enhanced_suffix_cache = value == "on";
+        } else if (key == "--area-direct-continuation") {
+            if (value != "canonical" && value != "compact")
+                return "area direct continuation must be canonical or compact";
+            o.compact_direct_residual = value == "compact";
         } else if (key == "--area-direct-split") {
             if (value != "on" && value != "off")
                 return "area direct split must be on or off";
@@ -577,6 +583,8 @@ std::string parse(int argc, char **argv, Options &o) {
             o.spectral_transport == rypath::SpectralTransportSelection::packet)
             return "contribution path domain requires a PBRT scene with effective hero transport";
     }
+    if (o.compact_direct_residual && !o.enhanced_direct_split)
+        return "compact direct continuation requires direct split";
     if (o.enhanced_direct_split &&
         (o.estimator != rypath::FrameEstimator::area_replay ||
          o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
@@ -938,6 +946,7 @@ struct Observation : rypath::FrameStatisticsSample {
     bool history_used = false, temporal_evaluation_cache_used = false;
     bool enhanced_suffix_cache = false;
     bool enhanced_direct_split = false;
+    bool compact_direct_residual = false;
     std::uint64_t direct_residual_paths = 0;
     std::uint32_t enhanced_history_cap = 0;
     rypath::FrameHistoryCapPolicy history_cap_policy = rypath::FrameHistoryCapPolicy::fixed;
@@ -1238,6 +1247,8 @@ struct Report {
             << ",\"requested_area_stencil\":"
             << quote(rypath::frame_area_stencil_name(options.area_stencil))
             << ",\"estimator\":" << quote(estimator_name(options.estimator))
+            << ",\"requested_area_direct_continuation\":"
+            << quote(options.compact_direct_residual ? "compact" : "canonical")
             << ",\"requested_area_direct_split\":"
             << (options.enhanced_direct_split ? "true" : "false") << ",\"area_direct_split\":"
             << (area_path_domain_effective && options.enhanced_direct_split ? "true" : "false")
@@ -1594,6 +1605,7 @@ struct Report {
                 << (f.enhanced_pair_compaction ? "true" : "false") << ",\"area_spatial_mode\":"
                 << quote(rypath::frame_spatial_mode_name(f.spatial_mode))
                 << ",\"area_direct_split\":" << (f.enhanced_direct_split ? "true" : "false")
+                << ",\"compact_direct_residual\":" << (f.compact_direct_residual ? "true" : "false")
                 << ",\"direct_residual_paths\":" << f.direct_residual_paths
                 << ",\"area_reuse\":" << quote(rypath::frame_area_reuse_name(f.area_reuse))
                 << ",\"selective_reuse\":" << quote(rypath_selective::name(f.selective_reuse))
@@ -1813,6 +1825,8 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.frame.material_seed", std::to_string(options.material_seed)},
         {"rypath.frame.estimator", estimator_name(options.estimator)},
         {"rypath.area.direct_split", options.enhanced_direct_split ? "true" : "false"},
+        {"rypath.area.direct_continuation",
+         options.compact_direct_residual ? "compact" : "canonical"},
         {"rypath.area.direct_split_law", options.enhanced_direct_split ? "1" : "0"},
         {"rypath.area.path_domain",
          options.estimator == rypath::FrameEstimator::area_replay
@@ -2093,6 +2107,7 @@ int run(const Options &options) {
         config.history_cap_policy = options.history_cap_policy;
         config.enhanced_suffix_cache = options.enhanced_suffix_cache;
         config.enhanced_direct_split = options.enhanced_direct_split;
+        config.compact_direct_residual = options.compact_direct_residual;
         config.compact_enhanced_pairs = options.compact_enhanced_pairs;
         config.spatial_mode = options.spatial_mode;
         config.area_reuse = options.area_reuse;
@@ -2290,8 +2305,13 @@ int run(const Options &options) {
                         info.completed_samples == pixels && evaluation_counts &&
                         info.area_path_domain == options.area_path_domain &&
                         info.enhanced_direct_split == options.enhanced_direct_split &&
+                        info.compact_direct_residual == options.compact_direct_residual &&
                         info.direct_residual_paths ==
-                            (options.enhanced_direct_split ? pixels : 0u) &&
+                            (options.enhanced_direct_split
+                                 ? (options.selective_reuse == rypath_selective::Mode::full
+                                        ? pixels
+                                        : info.selective_area_pixels)
+                                 : 0u) &&
                         info.canonical_transport_version ==
                             rypath::frame_area_canonical_version(options.area_path_domain) &&
                         info.fresh_discovery_version ==
@@ -2354,7 +2374,7 @@ int run(const Options &options) {
                         report.physical_source_identity,
                         info.coating_proposal == rypath::FrameCoatingProposal::shared_diffuse,
                         info.coherent_film_jitter, rypath_selective::name(info.selective_reuse),
-                        info.enhanced_direct_split);
+                        info.enhanced_direct_split, info.compact_direct_residual);
                     observation.leaf_texture_graphs = info.leaf_texture_graphs;
                     if (report.effective_texture_graphs &&
                         *report.effective_texture_graphs != info.leaf_texture_graphs)
@@ -2373,6 +2393,7 @@ int run(const Options &options) {
                     observation.history_used = info.history_used;
                     observation.enhanced_suffix_cache = info.enhanced_suffix_cache;
                     observation.enhanced_direct_split = info.enhanced_direct_split;
+                    observation.compact_direct_residual = info.compact_direct_residual;
                     observation.direct_residual_paths = info.direct_residual_paths;
                     observation.enhanced_history_cap = info.enhanced_history_cap;
                     observation.history_cap_policy = info.history_cap_policy;

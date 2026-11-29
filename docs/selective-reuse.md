@@ -66,7 +66,7 @@ reservoir history and cached geometry. Inactive history records are explicitly
 invalid. No history crosses from a previously unselected domain to a selected
 one. The all-full policy retains its existing history rules.
 
-Area contract 23 and wavefront contract 26 append explicit routing fields and
+Area contract 23 and integrated wavefront contract 27 append explicit routing fields and
 resource bindings; old libraries fail the existing version/size handshake. The
 raw buffer, retained PT plane, mask, and geometry remain owned until command
 completion. Added allocations enter existing workspace budgets.

@@ -285,6 +285,8 @@ def qualification_checks(executable):
             base + ["--area-contribution-replay", "invalid"],
             base + ["--area-contribution-replay", "prefix"],
             base + ["--area-direct-split", "sometimes"],
+            base + ["--area-direct-continuation", "compact"],
+            base + ["--area-direct-continuation", "fast"],
             base + ["--area-direct-split", "on"],
             base + ["--area-direct-split", "on", "--area-path-domain", "enhanced",
                     "--area-contribution-replay", "prefix", "--mutation-arms", "0"],

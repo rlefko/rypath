@@ -101,11 +101,22 @@ void direct_split_identity_controls() {
     f.enhanced_direct_split = true;
     f.direct_residual_paths = 6;
     check(valid_frame_qualification_identity(c, f, 6), "Direct split identity accepted");
+    c.compact_direct_residual = true;
+    check(!valid_frame_qualification_identity(c, f, 6), "Ignored compact continuation rejected");
+    f.compact_direct_residual = true;
+    check(valid_frame_qualification_identity(c, f, 6), "Compact continuation identity accepted");
     f.direct_residual_paths = 12;
     check(!valid_frame_qualification_identity(c, f, 6), "Second residual trajectory rejected");
     f.direct_residual_paths = 0;
     check(!valid_frame_qualification_identity(c, f, 6), "Missing residual rejected");
     f.direct_residual_paths = 6;
+    c.selective_reuse = f.selective_reuse = rypath_selective::Mode::eighth;
+    f.selective_area_pixels = 2;
+    f.direct_residual_paths = 2;
+    check(valid_frame_qualification_identity(c, f, 6), "Compact selective residual count accepted");
+    f.direct_residual_paths = 6;
+    check(!valid_frame_qualification_identity(c, f, 6), "Inactive residual count rejected");
+    f.direct_residual_paths = 2;
     c.mutation_steps = 1;
     check(!valid_frame_qualification_identity(c, f, 6), "Direct mutation rejected");
 }

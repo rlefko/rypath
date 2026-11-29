@@ -43,6 +43,7 @@ const char *usage() {
            "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
            "  --selective-reuse full|eighth|quarter|half|guide  select the Enhanced pixel domain\n"
            "  --area-direct-split off|on  reuse first-surface direct light with a fresh residual\n"
+           "  --area-direct-continuation canonical|compact  fresh residual execution\n"
            "  --area-history-cap N  Enhanced temporal confidence ceiling, 1 through 20\n"
            "  --area-history-cap-policy fixed|duplication (default: fixed; duplication is biased)\n"
            "  --resource-profile standard|large (default: standard)\n"
@@ -84,6 +85,7 @@ FrameConfig frame_configuration(const Options &o) {
     c.enhanced_temporal_reprojection = o.enhanced_temporal_reprojection;
     c.spatial_mode = o.spatial_mode;
     c.enhanced_direct_split = o.enhanced_direct_split;
+    c.compact_direct_residual = o.compact_direct_residual;
     c.selective_reuse = o.selective_reuse;
     if (o.enhanced_direct_split)
         c.enhanced_suffix_cache = false;
@@ -205,6 +207,10 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 }
             if (!matched)
                 return "selective reuse must be full, eighth, quarter, half, or guide";
+        } else if (key == "--area-direct-continuation") {
+            if (value != "canonical" && value != "compact")
+                return "area direct continuation must be canonical or compact";
+            o.compact_direct_residual = value == "compact";
         } else if (key == "--area-direct-split") {
             if (value != "off" && value != "on")
                 return "area direct split must be off or on";
@@ -321,6 +327,8 @@ std::string parse_options(int argc, char **argv, Options &o) {
          o.enhanced_temporal_reprojection || o.history_cap_policy != FrameHistoryCapPolicy::fixed))
         return "selective reuse requires Enhanced paired shared Area, a fixed cap and zero "
                "mutations";
+    if (o.compact_direct_residual && !o.enhanced_direct_split)
+        return "compact direct continuation requires direct split";
     if (o.enhanced_direct_split &&
         (o.estimator != FrameEstimator::area_replay ||
          o.area_path_domain != FrameAreaPathDomain::enhanced ||

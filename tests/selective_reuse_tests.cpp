@@ -50,6 +50,11 @@ int main() {
         need(rypath::frame_benchmark::sampling_source_identity("physical", false, false,
                                                                "eighth") != base,
              "mask identity bound");
+        auto direct = rypath::frame_benchmark::sampling_source_identity("physical", false, false,
+                                                                        "eighth", true, false);
+        auto compact = rypath::frame_benchmark::sampling_source_identity("physical", false, false,
+                                                                         "eighth", true, true);
+        need(compact != direct && direct != base, "direct execution policies bound");
         std::cout << "selective routing controls passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

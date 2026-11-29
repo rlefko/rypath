@@ -148,6 +148,31 @@ void enhanced_configuration() {
     require(selective_direct.enhanced_direct_split &&
                 selective_direct.selective_reuse == rypath_selective::Mode::eighth,
             "Viewer combines direct and selective domains");
+    auto compact_options = accepted({"--scene",
+                                     "fixture.pbrt",
+                                     "--estimator",
+                                     "area-replay",
+                                     "--area-path-domain",
+                                     "enhanced",
+                                     "--area-contribution-replay",
+                                     "prefix",
+                                     "--mutations",
+                                     "0",
+                                     "--area-direct-split",
+                                     "on",
+                                     "--area-direct-continuation",
+                                     "compact",
+                                     "--selective-reuse",
+                                     "eighth",
+                                     "--area-stencil",
+                                     "paired-gaussian16",
+                                     "--area-spatial-mode",
+                                     "stochastic-shared"});
+    require(viewer::frame_configuration(compact_options).compact_direct_residual,
+            "Viewer exposes combined compact continuation");
+    rejected({"--demo", "--area-direct-continuation", "compact"}, "Compact needs direct split");
+    rejected({"--demo", "--area-direct-continuation", "fast"}, "Invalid continuation");
+    require(!direct.compact_direct_residual, "Canonical continuation remains default");
     rejected({"--demo", "--selective-reuse", "guide"}, "Guide selection needs Enhanced");
     rejected({"--demo", "--area-direct-split", "on"}, "Direct split needs Enhanced prefix");
     rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",

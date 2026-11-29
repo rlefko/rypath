@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "area_wire.h"
 #include "frame_session.hpp"
+#include "frame_session_test_access.hpp"
 #include "pbrt_render.hpp"
+#include <cstring>
 
 #include <algorithm>
 #include <bit>
@@ -326,7 +329,7 @@ void packet_step_invocation_cases() {
             }
     }
 }
-void selective_reuse_cases(bool direct) {
+void selective_reuse_cases(bool direct, bool compact = false) {
     auto scene = diffuse(true);
     scene.spectral_transport = SpectralTransport::hero;
     scene.hero_wavelengths = HeroWavelengthSampling::visible;
@@ -350,6 +353,7 @@ void selective_reuse_cases(bool direct) {
         c.mutation_steps = 0;
         c.selective_reuse = policy;
         c.enhanced_direct_split = direct;
+        c.compact_direct_residual = compact;
         if (direct)
             c.enhanced_suffix_cache = false;
         auto built = build_frame_session(scene, c);
@@ -379,6 +383,7 @@ void selective_reuse_cases(bool direct) {
                 }
             }
             require(info.enhanced_direct_split == direct &&
+                        info.compact_direct_residual == compact &&
                         info.direct_residual_paths == (direct ? active : 0u),
                     "Fresh residual belongs only to pixels in the direct reservoir domain");
             require(info.selective_reuse == policy && info.selective_area_pixels == active,
@@ -388,6 +393,30 @@ void selective_reuse_cases(bool direct) {
                     "selective static history/cache");
             require(info.fresh_candidates == 128 && info.completed_samples == 128,
                     "one fresh path and exactly one publication per pixel");
+        }
+        if (compact) {
+            auto canonical = c;
+            canonical.compact_direct_residual = false;
+            auto pair = FrameSessionTestAccess::build_shared_scene(scene, canonical, c);
+            require(pair.status == GeometryStatus::success, pair.diagnostic);
+            for (unsigned frame_index = 0; frame_index < 3; ++frame_index) {
+                auto a = submit(*pair.sessions[0]);
+                auto b = submit(*pair.sessions[1]);
+                const auto ai = a->wait(), bi = b->wait();
+                require(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
+                        ai.diagnostic + bi.diagnostic);
+                const auto ac =
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], ai.area_serial);
+                const auto bc =
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], bi.area_serial);
+                require(ac.status == GeometryStatus::success &&
+                            bc.status == GeometryStatus::success &&
+                            ac.history.size() == bc.history.size(),
+                        ac.diagnostic + bc.diagnostic);
+                require(std::memcmp(ac.history.data(), bc.history.data(),
+                                    ac.history.size() * sizeof(area_wire::History)) == 0,
+                        "Selective compact keeps canonical direct reservoir/history");
+            }
         }
         auto changed = FrameCamera{.camera = scene.camera, .raster_camera = scene.raster_camera};
         changed.raster_camera->origin.x += policy == rypath_selective::Mode::guide ? 100.f : .1f;
@@ -747,8 +776,10 @@ int main(int argc, char **argv) {
 #endif
         require(device.device.compute_ray_tracing, "Wavefront tests require compute ray tracing");
         if (argc == 2 && (std::string_view(argv[1]) == "--selective-reuse" ||
-                          std::string_view(argv[1]) == "--selective-direct-reuse")) {
-            selective_reuse_cases(std::string_view(argv[1]) == "--selective-direct-reuse");
+                          std::string_view(argv[1]) == "--selective-direct-reuse" ||
+                          std::string_view(argv[1]) == "--selective-direct-compact")) {
+            selective_reuse_cases(std::string_view(argv[1]) != "--selective-reuse",
+                                  std::string_view(argv[1]) == "--selective-direct-compact");
             return 0;
         }
         scheduling_case(diffuse(false), "Scalar diffuse");

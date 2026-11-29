@@ -46,6 +46,12 @@ assert "--area-contribution-replay full|prefix" in help_text
 assert "--area-temporal-cache on|off" in help_text
 assert "--area-suffix-cache on|off" in help_text
 assert "--area-direct-split on|off" in help_text
+assert "--area-direct-continuation canonical|compact" in help_text
+for value in ("invalid", "Compact", ""):
+    result = invoke(["--demo", "--output", "x.json", "--area-direct-continuation", value])
+    assert "area direct continuation must be canonical or compact" in result.stderr
+result = invoke(["--demo", "--output", "x.json", "--area-direct-continuation", "compact"])
+assert "compact direct continuation requires direct split" in result.stderr
 for value in ("invalid", "On", ""):
     result = invoke(["--demo", "--output", "x.json", "--area-direct-split", value])
     assert "area direct split must be on or off" in result.stderr

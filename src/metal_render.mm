@@ -2328,6 +2328,7 @@ struct FrameWavefrontBuffers {
 };
 struct FrameWavefrontPrograms {
     id<MTLComputePipelineState> reset = nil, initialize = nil, trace = nil, shade = nil;
+    id<MTLComputePipelineState> direct_residual_shade = nil;
     id<MTLComputePipelineState> prepare_refill = nil, refill = nil, advance = nil;
     id<MTLComputePipelineState> admit_all_pixels = nil, finalize_admission = nil;
     id<MTLIntersectionFunctionTable> trace_table = nil, shade_table = nil;
@@ -3196,7 +3197,7 @@ struct FrameSession::Impl {
             return error;
         wavefront = std::make_shared<FrameWavefrontPrograms>();
         auto handshake =
-            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v24", error);
+            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v27", error);
         if (handshake == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(wavefront_wire::Contract)
@@ -3325,6 +3326,8 @@ struct FrameSession::Impl {
         for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
             direct_split_capability |= value.index == wavefront_wire::direct_split_constant &&
                                        value.type == MTLDataTypeBool;
+        if (config.compact_direct_residual && !config.enhanced_direct_split)
+            return "Compact direct residual continuation requires direct split";
         if (config.enhanced_direct_split && !direct_split_capability)
             return "Selected Metal shade kernel lacks direct split capability";
         const bool direct_split = config.enhanced_direct_split;
@@ -3332,6 +3335,18 @@ struct FrameSession::Impl {
             [transport_constants setConstantValue:&direct_split
                                              type:MTLDataTypeBool
                                           atIndex:wavefront_wire::direct_split_constant];
+        bool compact_direct_capability = false;
+        for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
+            compact_direct_capability |=
+                value.index == wavefront_wire::direct_continuation_constant &&
+                value.type == MTLDataTypeBool;
+        if (config.compact_direct_residual && !compact_direct_capability)
+            return "Selected Metal shade kernel lacks compact direct residual capability";
+        const bool compact_direct = config.compact_direct_residual;
+        if (compact_direct_capability)
+            [transport_constants setConstantValue:&compact_direct
+                                             type:MTLDataTypeBool
+                                          atIndex:wavefront_wire::direct_continuation_constant];
         [transport_constants setConstantValue:&contribution
                                          type:MTLDataTypeBool
                                       atIndex:wavefront_wire::contribution_mode_constant];
@@ -3426,6 +3441,21 @@ struct FrameSession::Impl {
                                                 transport_constants);
         if (wavefront->shade == nil)
             return error;
+        if (config.compact_direct_residual) {
+            MTLFunctionConstantValues *residual_constants = [transport_constants copy];
+            const bool off = false;
+            [residual_constants setConstantValue:&off
+                                            type:MTLDataTypeBool
+                                         atIndex:wavefront_wire::contribution_mode_constant];
+            [residual_constants setConstantValue:&off
+                                            type:MTLDataTypeBool
+                                         atIndex:wavefront_wire::enhanced_mode_constant];
+            wavefront->direct_residual_shade = metal::load_pipeline(
+                r.device, library, @"rypath_wavefront_shade_direct_residual_v1", error,
+                intersection, residual_constants);
+            if (wavefront->direct_residual_shade == nil)
+                return error;
+        }
         if (!r.parameters.packet_transport) {
             wavefront->shade_table =
                 metal::make_intersection_table(wavefront->shade, intersection, error);
@@ -3434,8 +3464,8 @@ struct FrameSession::Impl {
         }
         for (auto pipeline :
              {wavefront->reset, wavefront->initialize, wavefront->trace, wavefront->shade,
-              wavefront->prepare_refill, wavefront->refill, wavefront->advance,
-              wavefront->admit_all_pixels, wavefront->finalize_admission})
+              wavefront->direct_residual_shade, wavefront->prepare_refill, wavefront->refill,
+              wavefront->advance, wavefront->admit_all_pixels, wavefront->finalize_admission})
             if (pipeline != nil && config.group_width > metal::group_width(r.device, pipeline))
                 return "Wavefront group width exceeds a pipeline or device limit";
         auto function =
@@ -3493,7 +3523,8 @@ struct FrameSession::Impl {
         if (work_list_bytes > std::numeric_limits<std::uint64_t>::max() - slot_bytes)
             return "Wavefront work-list byte count overflow";
         slot_bytes += work_list_bytes;
-        if (slot_bytes > std::numeric_limits<std::uint64_t>::max() - sizeof(motion_wire::Donor))
+        if (slot_bytes >
+            std::numeric_limits<std::uint64_t>::max() - sizeof(motion_wire::Donor) - 16)
             return "Wavefront donor sentinel byte count overflow";
         slot_bytes += sizeof(motion_wire::Donor) + 16; // Direct residual binding sentinel.
         if (slot_bytes > (std::numeric_limits<std::uint64_t>::max() - cie.length) / 2)
@@ -3684,7 +3715,7 @@ struct FrameSession::Impl {
         area = std::make_shared<FrameAreaPrograms>();
         history = std::make_shared<FrameAreaHistory>();
         std::string error;
-        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v22", error);
+        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v23", error);
         if (probe == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(area_wire::Contract)
@@ -4275,7 +4306,8 @@ struct FrameSession::Impl {
             0,
             config.enhanced_direct_split ? 1u : 0u,
             static_cast<std::uint32_t>(config.selective_reuse),
-            0};
+            0,
+            config.compact_direct_residual ? 1u : 0u};
         std::memcpy(b.config.contents, &cfg, sizeof(cfg));
         std::memset(b.counters.contents, 0, b.counters.length);
         for (unsigned variant = 0; variant < 2; ++variant) {
@@ -4415,7 +4447,8 @@ struct FrameSession::Impl {
                               : 0u,
                           frame_area_canonical_version(config.area_path_domain),
                           frame_area_discovery_version(config.area_path_domain),
-                          config.enhanced_direct_split ? 1u : 0u};
+                          config.enhanced_direct_split ? 1u : 0u,
+                          config.compact_direct_residual ? 1u : 0u};
         return {};
     }
     std::string assign_suffix_context(unsigned destination_index) {
@@ -5218,6 +5251,9 @@ struct FrameSession::Impl {
                         full(programs->trace, programs->trace_table,
                              parameters.packet_transport ? "wavefront.packet_trace"
                                                          : "wavefront.trace");
+                    if (programs->direct_residual_shade && area_leaf == 0)
+                        full(programs->direct_residual_shade, nil,
+                             "wavefront.direct_residual_shade");
                     full(programs->shade, programs->shade_table, "wavefront.shade");
                     generic(programs->prepare_refill, 1, false, "wavefront.prepare_refill");
                     generic(programs->refill, 0, true, "wavefront.refill");
@@ -5518,6 +5554,7 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
         frame->info.leaf_texture_graphs = impl_->leaf_texture_graphs;
         frame->info.area_path_domain = c.area_path_domain;
         frame->info.enhanced_direct_split = c.enhanced_direct_split;
+        frame->info.compact_direct_residual = c.compact_direct_residual;
         frame->info.contribution_replay = frame_area_contribution_family(c.area_path_domain)
                                               ? c.contribution_replay
                                               : FrameContributionReplay::full;
@@ -5989,6 +6026,10 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
         result.diagnostic = "Invalid frame estimator";
         return result;
     }
+    if (config.compact_direct_residual && !config.enhanced_direct_split) {
+        result.diagnostic = "Compact direct residual continuation requires direct split";
+        return result;
+    }
     if (config.enhanced_direct_split &&
         (config.estimator != FrameEstimator::area_replay ||
          config.area_path_domain != FrameAreaPathDomain::enhanced ||
@@ -6136,6 +6177,7 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
         a.area_path_domain == b.area_path_domain &&
         (a.enhanced_direct_split == b.enhanced_direct_split ||
          (a.area_reuse == FrameAreaReuse::fresh && b.area_reuse == FrameAreaReuse::fresh)) &&
+        // Compact residual is an explicit statistical/direct-history oracle contrast.
         a.contribution_replay == b.contribution_replay && a.target_scale == b.target_scale &&
         a.area_output == b.area_output && a.mutation_steps == b.mutation_steps &&
         a.mutation_policy == b.mutation_policy &&

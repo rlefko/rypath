@@ -84,7 +84,8 @@ inline bool wavefront_failed(constant WavefrontArguments &a) {
 }
 inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
-    return c.direct_split <= 1 && (!c.direct_split || wavefront_enhanced()) && c.pixel_count > 0 &&
+    return c.compact_direct_residual <= 1 && (!c.compact_direct_residual || c.direct_split) &&
+           c.direct_split <= 1 && (!c.direct_split || wavefront_enhanced()) && c.pixel_count > 0 &&
            c.capacity > 0 && c.capacity <= wf::default_capacity && c.packet <= 2 &&
            (c.model == wire::demo_model || c.model == wire::pbrt_model) && c.group_width > 0 &&
            c.replay_enabled <= 1 &&
@@ -301,7 +302,8 @@ inline void wavefront_append(constant WavefrontArguments &a, device atomic_uint 
     queue[position] = slot;
 }
 inline void wavefront_publish(constant WavefrontArguments &a, uint pixel,
-                              const thread float3 &value, bool admission_null = false) {
+                              const thread float3 &value, bool admission_null = false,
+                              bool preserve_raw = false) {
     if (pixel >= a.config->pixel_count || !all(isfinite(value))) {
         wavefront_fail(a, wf::invalid_sample);
         return;
@@ -313,7 +315,8 @@ inline void wavefront_publish(constant WavefrontArguments &a, uint pixel,
         wavefront_fail(a, wf::duplicate_sample);
         return;
     }
-    a.raw_xyz[pixel] = {value.x, value.y, value.z};
+    if (!preserve_raw)
+        a.raw_xyz[pixel] = {value.x, value.y, value.z};
     atomic_fetch_add_explicit(&a.counters->completed, 1u, memory_order_relaxed);
 }
 // The same selected-null validation/publication law serves a queued slot and
@@ -509,7 +512,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v24(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v27(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),
@@ -934,6 +937,23 @@ rypath_wavefront_shade_packet_split(RYPATH_WAVEFRONT_PARAMETERS(instance_acceler
 #undef RYPATH_PACKET_SHADE_PRETRACED
 #undef RYPATH_PACKET_SHADE_EVENTS
 #undef RYPATH_PACKET_SHADE_SEPARATED
+}
+
+// Fresh complementary transport only. A preceding direct-domain event closes
+// D and compensates its surviving beta before this compact ordinary PT kernel.
+kernel void rypath_wavefront_shade_direct_residual_v1(
+    RYPATH_WAVEFRONT_PARAMETERS(instance_acceleration_structure)) {
+#define RYPATH_PACKET_SHADE_DIRECT_RESIDUAL 1
+#define RYPATH_PACKET_SHADE_HERO 1
+#define RYPATH_PACKET_SHADE_SEPARATED 0
+#define RYPATH_PACKET_SHADE_EVENTS 1
+#define RYPATH_PACKET_SHADE_PRETRACED 0
+#include "packet_shade_body.inc"
+#undef RYPATH_PACKET_SHADE_PRETRACED
+#undef RYPATH_PACKET_SHADE_EVENTS
+#undef RYPATH_PACKET_SHADE_SEPARATED
+#undef RYPATH_PACKET_SHADE_HERO
+#undef RYPATH_PACKET_SHADE_DIRECT_RESIDUAL
 }
 
 #undef RYPATH_WAVEFRONT_PARAMETERS
