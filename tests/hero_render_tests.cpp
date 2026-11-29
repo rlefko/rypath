@@ -3217,7 +3217,7 @@ void enhanced_fresh_only_controls() {
               << " shared-AS fresh/cold-ZT/null/range/capacity/cut/retention controls passed\n";
 }
 
-void direct_split_controls() {
+void direct_split_controls(bool compact = false) {
     auto c = enhanced_config();
     c.width = 7;
     c.height = 5;
@@ -3226,6 +3226,7 @@ void direct_split_controls() {
     c.contribution_replay = FrameContributionReplay::prefix;
     c.enhanced_suffix_cache = false;
     c.enhanced_direct_split = true;
+    c.compact_direct_residual = compact;
     for (unsigned invalid = 0; invalid < 3; ++invalid) {
         auto bad = c;
         if (invalid == 0)
@@ -3248,6 +3249,7 @@ void direct_split_controls() {
         fresh.area_reuse = FrameAreaReuse::fresh;
         auto all = fresh;
         all.enhanced_direct_split = false;
+        all.compact_direct_residual = false;
         auto pair = FrameSessionTestAccess::build_shared_scene(scene, fresh, all);
         need(pair.status == GeometryStatus::success, pair.diagnostic);
         for (unsigned frame = 0; frame < 3; ++frame) {
@@ -3272,6 +3274,33 @@ void direct_split_controls() {
                 }
         }
     }
+    if (compact) {
+        for (const auto &scene :
+             {diffuse(), dispersive(), contribution_coating(), enhanced_cavity()}) {
+            auto canonical = c;
+            canonical.compact_direct_residual = false;
+            auto pair = FrameSessionTestAccess::build_shared_scene(scene, canonical, c);
+            need(pair.status == GeometryStatus::success, pair.diagnostic);
+            for (unsigned frame = 0; frame < 3; ++frame) {
+                auto a = pair.sessions[0]->submit({high_sample + frame, 73, {}});
+                auto b = pair.sessions[1]->submit({high_sample + frame, 73, {}});
+                need(a.frame && b.frame, "Compact direct-history oracle submission");
+                const auto ai = a.frame->wait(), bi = b.frame->wait();
+                need(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
+                     ai.diagnostic + bi.diagnostic);
+                const auto ac =
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], ai.area_serial);
+                const auto bc =
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], bi.area_serial);
+                need(ac.status == GeometryStatus::success && bc.status == GeometryStatus::success &&
+                         ac.history.size() == bc.history.size(),
+                     ac.diagnostic + bc.diagnostic);
+                need(std::memcmp(ac.history.data(), bc.history.data(),
+                                 ac.history.size() * sizeof(rypath::area_wire::History)) == 0,
+                     "Compact residual changed direct reservoir/history");
+            }
+        }
+    }
     // Actual full reuse across material/endpoint cases: independent session seeds
     // are replicates; correlated history frames and pixels are not replicates.
     const std::array<RenderScene, 4> scenes{diffuse(), dispersive(), contribution_coating(),
@@ -3287,6 +3316,7 @@ void direct_split_controls() {
             reference.area_path_domain = FrameAreaPathDomain::summed;
             reference.contribution_replay = FrameContributionReplay::full;
             reference.enhanced_direct_split = false;
+            reference.compact_direct_residual = false;
             auto a = session(scenes[fixture], candidate), b = session(scenes[fixture], reference);
             std::unique_ptr<Frame> retained;
             FrameCapture retained_image;
@@ -3297,8 +3327,8 @@ void direct_split_controls() {
                 const auto ai = af.frame->wait(), bi = bf.frame->wait();
                 need(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
                      ai.diagnostic + bi.diagnostic);
-                need(ai.enhanced_direct_split && ai.direct_residual_paths == 35 &&
-                         ai.fresh_candidates == 35,
+                need(ai.compact_direct_residual == compact && ai.enhanced_direct_split &&
+                         ai.direct_residual_paths == 35 && ai.fresh_candidates == 35,
                      "Direct frame fresh accounting");
                 const auto ac = af.frame->capture(), bc = bf.frame->capture();
                 need(ac.status == GeometryStatus::success && bc.status == GeometryStatus::success,
@@ -3344,8 +3374,73 @@ void direct_split_controls() {
         << "Direct split primary/sky/residual-accounting/material/history/mean controls passed\n";
 }
 
+void direct_split_boundaries() {
+    for (unsigned depth : {1u, 2u, 3u}) {
+        auto scene = enhanced_cavity();
+        scene.max_depth = depth;
+        auto a = enhanced_config();
+        a.width = 7;
+        a.height = 5;
+        a.capacity = 7;
+        a.quantum = 1;
+        a.mutation_steps = 0;
+        a.enhanced_suffix_cache = false;
+        a.enhanced_direct_split = true;
+        a.contribution_replay = FrameContributionReplay::prefix;
+        a.profile_stages = true;
+        a.cache_temporal_evaluations = false;
+        auto b = a;
+        b.compact_direct_residual = true;
+        auto pair = FrameSessionTestAccess::build_shared_scene(scene, a, b);
+        need(pair.status == GeometryStatus::success, pair.diagnostic);
+        for (unsigned frame = 0; frame < 3; ++frame) {
+            auto af = pair.sessions[0]->submit({high_sample + frame, 73, {}});
+            auto bf = pair.sessions[1]->submit({high_sample + frame, 73, {}});
+            need(af.frame && bf.frame, "Compact boundary submission");
+            const auto ai = af.frame->wait(), bi = bf.frame->wait();
+            need(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
+                 ai.diagnostic + bi.diagnostic);
+            const auto ac =
+                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], ai.area_serial);
+            const auto bc =
+                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], bi.area_serial);
+            need(ac.status == GeometryStatus::success && bc.status == GeometryStatus::success &&
+                     ac.history.size() == bc.history.size(),
+                 ac.diagnostic + bc.diagnostic);
+            need(std::memcmp(ac.history.data(), bc.history.data(),
+                             ac.history.size() * sizeof(area_wire::History)) == 0,
+                 "Compact boundary changed direct history");
+            const auto count = [](const FrameInfo &info) {
+                need(info.path_work.complete && info.path_work.packet_step_invocations_supported,
+                     "Compact boundary work counters unavailable");
+                for (const auto &pass : info.path_work.passes)
+                    if (pass.kind == "fresh")
+                        return pass.packet_step_invocations;
+                throw std::runtime_error("Missing fresh boundary work row");
+            };
+            const auto x = count(ai), y = count(bi);
+            if (depth <= 2)
+                need(x == y, "Compact boundary duplicated or omitted event work");
+            if (depth == 1)
+                need(x == 70, "Depth1 must execute exactly two events per fresh path");
+            if (depth == 2)
+                need(x > 70 && x < 105,
+                     "Depth2 must witness both roulette-killed and handed-off fresh paths");
+            need(bi.direct_residual_paths == 35 && bi.completed_samples == 35,
+                 "Compact boundary fresh path accounting");
+            std::cout << "direct_boundary depth=" << depth << " frame=" << frame
+                      << " canonical_calls=" << x << " compact_calls=" << y << std::endl;
+        }
+    }
+    std::cout << "Compact direct depth/roulette/queue/history boundaries passed\n";
+}
+
 int main(int argc, char **argv) {
     try {
+        const bool direct_boundaries =
+            argc == 2 && std::string_view(argv[1]) == "--direct-split-boundaries";
+        const bool compact_direct =
+            argc == 2 && std::string_view(argv[1]) == "--direct-split-compact";
         const bool direct_split = argc == 2 && std::string_view(argv[1]) == "--direct-split";
         const bool adaptive_cap = argc == 2 && std::string_view(argv[1]) == "--adaptive-cap";
         const bool contribution_only =
@@ -3361,10 +3456,10 @@ int main(int argc, char **argv) {
         const bool enhanced_pairs = argc == 2 && std::string_view(argv[1]) == "--enhanced-pairs";
         const bool enhanced_suffix = argc == 2 && std::string_view(argv[1]) == "--enhanced-suffix";
         const bool enhanced_hybrid = argc == 2 && std::string_view(argv[1]) == "--enhanced-hybrid";
-        need(argc == 1 || direct_split || adaptive_cap || event_counts || contribution_only ||
-                 enhanced_only || enhanced_nee || enhanced_hybrid || enhanced_suffix ||
-                 enhanced_pairs || enhanced_motion || enhanced_atlas || enhanced_duplication ||
-                 enhanced_fresh,
+        need(argc == 1 || direct_boundaries || compact_direct || direct_split || adaptive_cap ||
+                 event_counts || contribution_only || enhanced_only || enhanced_nee ||
+                 enhanced_hybrid || enhanced_suffix || enhanced_pairs || enhanced_motion ||
+                 enhanced_atlas || enhanced_duplication || enhanced_fresh,
              "Expected optional --contribution-only, --enhanced, --enhanced-nee or "
              "--enhanced-hybrid, --enhanced-suffix, --enhanced-pairs, --enhanced-motion or "
              "--enhanced-atlas, --enhanced-duplication or --event-counts");
@@ -3383,6 +3478,14 @@ int main(int argc, char **argv) {
         need(capability.status == GeometryStatus::success && capability.scene,
              capability.diagnostic);
         capability.scene.reset();
+        if (direct_boundaries) {
+            direct_split_boundaries();
+            return 0;
+        }
+        if (compact_direct) {
+            direct_split_controls(true);
+            return 0;
+        }
         if (direct_split) {
             direct_split_controls();
             return 0;

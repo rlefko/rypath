@@ -14,6 +14,13 @@
 namespace rypath_enhanced_runtime {
 constant bool direct_split_specialization
     [[function_constant(rypath::wavefront_wire::direct_split_constant)]];
+constant bool compact_direct_specialization
+    [[function_constant(rypath::wavefront_wire::direct_continuation_constant)]];
+inline bool compact_direct_enabled(uint requested) {
+    return is_function_constant_defined(compact_direct_specialization)
+               ? compact_direct_specialization
+               : requested != 0;
+}
 inline bool direct_split_enabled(uint requested) {
     return is_function_constant_defined(direct_split_specialization) ? direct_split_specialization
                                                                      : requested != 0;
@@ -456,6 +463,15 @@ struct Sink {
         }
         state.next_slot = index + 1u;
         return selected && !state.failed;
+    }
+    bool close_direct_domain() thread {
+        if (!direct_split() || !fresh() || has_interior() || state.next_slot < 3u || state.failed)
+            return false;
+        // Every later slot is structurally outside D. Closing this fixed mask
+        // introduces no observed black candidate or additional random draw.
+        state.selection.observed = state.selection.descriptor.slot_count;
+        state.next_slot = state.selection.descriptor.slot_count;
+        return true;
     }
     bool finish(const thread cw::Evaluation &request, thread float3 &xyz,
                 thread cw::Evaluation &result) thread {

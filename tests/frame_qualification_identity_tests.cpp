@@ -101,6 +101,10 @@ void direct_split_identity_controls() {
     f.enhanced_direct_split = true;
     f.direct_residual_paths = 6;
     check(valid_frame_qualification_identity(c, f, 6), "Direct split identity accepted");
+    c.compact_direct_residual = true;
+    check(!valid_frame_qualification_identity(c, f, 6), "Ignored compact continuation rejected");
+    f.compact_direct_residual = true;
+    check(valid_frame_qualification_identity(c, f, 6), "Compact continuation identity accepted");
     f.direct_residual_paths = 12;
     check(!valid_frame_qualification_identity(c, f, 6), "Second residual trajectory rejected");
     f.direct_residual_paths = 0;

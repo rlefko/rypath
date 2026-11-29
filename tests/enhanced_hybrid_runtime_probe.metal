@@ -39,6 +39,7 @@ struct Observer {
     rypath_hero::Density entry_previous;
     float incoming_generation_q = 0;
     bool fresh() const thread { return inner.fresh(); }
+    bool direct_split() const thread { return inner.direct_split(); }
     bool has_interior() const thread { return inner.has_interior(); }
     thread er::Sink &cache_sink() thread { return inner; }
     bool wanted(uint j) const thread { return inner.wanted(j); }

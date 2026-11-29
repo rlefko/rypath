@@ -86,6 +86,28 @@ int main() {
              "Physical zero residual failed");
         need(ds::residual({1, 2, 3}, 0, {.5f, 1}).status != ep::Status::ok,
              "Zero survival accepted");
+        // Exactly enumerate a handoff after discovery and a second ordinary
+        // roulette gate. Only survivors continue, and each gate is compensated
+        // once. The continuation probability may depend on compensated beta.
+        for (float a : {.25f, .75f}) {
+            const auto handoff = ds::compensate(3.f, a);
+            need(handoff.status == ep::Status::ok, "Survival handoff failed");
+            const float b = handoff.value > 8 ? .5f : .25f;
+            const double expected = double(a) * b * handoff.value / b;
+            need(std::abs(expected - 3) < 1e-6, "Handoff plus ordinary roulette lost mean");
+            need(std::abs(double(a) * b * handoff.value / a / b - 3) > .5,
+                 "Double compensation negative control ineffective");
+        }
+        for (float probability : {1.f, .5f, .25f}) {
+            const float tiny = std::ldexp(1.f, -140);
+            const auto corrected = ds::compensate(tiny, probability);
+            need(corrected.status == ep::Status::ok && corrected.value == tiny / probability,
+                 "Representable subnormal handoff rejected or lost");
+            need(ds::compensate(-tiny, probability).status != ep::Status::ok,
+                 "Negative subnormal handoff accepted");
+        }
+        need(ds::compensate(0, .25f).status == ep::Status::ok, "Black handoff rejected");
+        need(ds::compensate(1, 0).status != ep::Status::ok, "Zero survival handoff accepted");
         rypath::AreaPathDomainContext all, split;
         split.direct_split = 1;
         need(!rypath::same_area_path_domain_context(all, split), "History split identity omitted");

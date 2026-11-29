@@ -33,7 +33,7 @@ namespace {
 using namespace rypath;
 namespace wf = wavefront_wire;
 namespace aw = area_wire;
-static_assert(wf::contract == 24 && sizeof(wf::Contract) == 112 && sizeof(wf::Config) == 68);
+static_assert(wf::contract == 25 && sizeof(wf::Contract) == 112 && sizeof(wf::Config) == 72);
 static_assert(wf::contribution_evaluation_id == 18 && wf::contribution_state_id == 19);
 static_assert(aw::contract == 22 && sizeof(aw::Contract) == 48 && sizeof(aw::Config) == 128);
 static_assert(contribution_wire::enhanced_canonical_law == 4 && enhanced_wire::record_version == 2);
@@ -2916,7 +2916,7 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
         }
     }
     auto contract_pipeline =
-        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v24", why);
+        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v25", why);
     require(contract_pipeline != nil,
             "Wavefront v23 contract unavailable; rebuild the metallib: " + why);
     for (NSString *stale in @[
@@ -2926,7 +2926,7 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
              @"rypath_wavefront_contract_v17", @"rypath_wavefront_contract_v18",
              @"rypath_wavefront_contract_v19", @"rypath_wavefront_contract_v20",
              @"rypath_wavefront_contract_v21", @"rypath_wavefront_contract_v22",
-             @"rypath_wavefront_contract_v23"
+             @"rypath_wavefront_contract_v23", @"rypath_wavefront_contract_v24"
          ])
         require([library newFunctionWithName:stale] == nil,
                 "Stale Wavefront stage entry must not advertise the v23 ABI");
@@ -2948,7 +2948,7 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
     std::memcpy(&history_contract, contract_buffer.contents, sizeof(history_contract));
     require(history_contract.version == wf::contract && history_contract.hero_bytes &&
                 history_contract.hero_cold_bytes && history_contract.hot_bytes &&
-                history_contract.config_bytes == 68 && history_contract.counters_bytes == 64 &&
+                history_contract.config_bytes == 72 && history_contract.counters_bytes == 64 &&
                 history_contract.dispatch_bytes == 12 &&
                 history_contract.contribution_state_bytes == 80 &&
                 history_contract.contribution_state_alignment == 4 &&
