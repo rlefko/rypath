@@ -24,6 +24,7 @@ struct Options {
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     bool enhanced_temporal_reprojection = false;
+    bool enhanced_direct_split = false;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     std::uint32_t enhanced_history_cap = FrameConfig{}.enhanced_history_cap;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;

@@ -812,6 +812,10 @@ class ViewerState {
                     : options.variance_policy == SpatialVariancePolicy::center     ? "center"
                                                                                    : "paired")
                  : "not-applicable"},
+            {"rypath.area.direct_split", info.source.enhanced_direct_split ? "true" : "false"},
+            {"rypath.area.direct_split_law", info.source.enhanced_direct_split ? "1" : "0"},
+            {"rypath.area.direct_residual_paths",
+             std::to_string(info.source.direct_residual_paths)},
             {"rypath.area.requested_domain", frame_area_path_domain_name(options.area_path_domain)},
             {"rypath.area.domain", options.estimator == FrameEstimator::area_replay
                                        ? frame_area_path_domain_name(info.source.area_path_domain)

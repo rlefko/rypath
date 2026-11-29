@@ -135,7 +135,18 @@ void enhanced_configuration() {
                     viewer::frame_configuration(chosen).spatial_mode)) == mode,
                 "All spatial modes reach native viewer configuration");
     }
+    const auto direct = viewer::frame_configuration(accepted(
+        {"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain", "enhanced",
+         "--area-contribution-replay", "prefix", "--mutations", "0", "--area-direct-split", "on"}));
+    require(direct.enhanced_direct_split && !direct.enhanced_suffix_cache,
+            "Viewer uses the direct domain and its bounded replay contract");
+    rejected({"--demo", "--area-direct-split", "on"}, "Direct split needs Enhanced prefix");
+    rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+              "enhanced", "--area-contribution-replay", "prefix", "--area-direct-split", "on"},
+             "Direct split needs zero mutations");
     const auto defaults = viewer::frame_configuration(accepted({"--demo"}));
+    require(!defaults.enhanced_direct_split && defaults.enhanced_suffix_cache,
+            "Viewer keeps standard suffix and estimator defaults");
     require(defaults.area_path_domain == FrameAreaPathDomain::summed &&
                 defaults.contribution_replay == FrameContributionReplay::full &&
                 defaults.spatial_mode == FrameSpatialMode::all &&

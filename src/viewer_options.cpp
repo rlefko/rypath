@@ -41,6 +41,7 @@ const char *usage() {
            "  --area-temporal-reprojection off|dual  Enhanced motion donor selection (default: "
            "off)\n"
            "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
+           "  --area-direct-split off|on  reuse first-surface direct light with a fresh residual\n"
            "  --area-history-cap N  Enhanced temporal confidence ceiling, 1 through 20\n"
            "  --area-history-cap-policy fixed|duplication (default: fixed; duplication is biased)\n"
            "  --resource-profile standard|large (default: standard)\n"
@@ -81,6 +82,9 @@ FrameConfig frame_configuration(const Options &o) {
     c.contribution_replay = o.contribution_replay;
     c.enhanced_temporal_reprojection = o.enhanced_temporal_reprojection;
     c.spatial_mode = o.spatial_mode;
+    c.enhanced_direct_split = o.enhanced_direct_split;
+    if (o.enhanced_direct_split)
+        c.enhanced_suffix_cache = false;
     c.enhanced_history_cap = o.enhanced_history_cap;
     c.history_cap_policy = o.history_cap_policy;
     return c;
@@ -186,6 +190,10 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 o.mutation_policy = FrameMutationPolicy::spectral_refresh;
             else
                 return "area mutation policy must be auto, legacy, or spectral-refresh";
+        } else if (key == "--area-direct-split") {
+            if (value != "off" && value != "on")
+                return "area direct split must be off or on";
+            o.enhanced_direct_split = value == "on";
         } else if (key == "--area-stencil") {
             if (value == "auto")
                 o.area_stencil = FrameAreaStencil::automatic;
@@ -290,6 +298,13 @@ std::string parse_options(int argc, char **argv, Options &o) {
     if (o.enhanced_temporal_reprojection && (o.estimator != FrameEstimator::area_replay ||
                                              o.area_path_domain != FrameAreaPathDomain::enhanced))
         return "dual temporal reprojection requires Enhanced Area replay";
+    if (o.enhanced_direct_split &&
+        (o.estimator != FrameEstimator::area_replay ||
+         o.area_path_domain != FrameAreaPathDomain::enhanced ||
+         o.contribution_replay != FrameContributionReplay::prefix || o.mutation_steps ||
+         o.enhanced_temporal_reprojection || o.history_cap_policy != FrameHistoryCapPolicy::fixed))
+        return "direct split requires Enhanced prefix Area, zero mutations, fixed history cap "
+               "and temporal reprojection off";
     if (o.coating_proposal == FrameCoatingProposal::shared_diffuse &&
         (o.demo || o.spectral_transport != SpectralTransportSelection::hero ||
          (o.estimator == FrameEstimator::area_replay &&
