@@ -72,21 +72,21 @@ void area_disabled_wire(id<MTLDevice> device, id<MTLLibrary> library, id<MTLComm
     std::memset(contract_buffer.contents, 0, contract_buffer.length);
     auto command = [queue commandBuffer];
     auto encoder = [command computeCommandEncoder];
-    require(command && encoder, "Area v22 contract encoder");
+    require(command && encoder, "Area v24 contract encoder");
     [encoder setComputePipelineState:contract_pipeline];
     [encoder setBuffer:contract_buffer offset:0 atIndex:0];
     [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
     [encoder endEncoding];
-    require(metal::complete(command, "Area v22 contract").empty(), "Area contract completion");
+    require(metal::complete(command, "Area v24 contract").empty(), "Area contract completion");
     aw::Contract contract{};
     std::memcpy(&contract, contract_buffer.contents, sizeof(contract));
-    require(contract.version == 23 && contract.config_bytes == 132 &&
+    require(contract.version == aw::contract && contract.config_bytes == sizeof(aw::Config) &&
                 contract.history_bytes == 88 && contract.temporal_bytes == 92 &&
                 contract.accumulator_bytes == 104 && contract.replay_bytes == 32 &&
                 contract.counters_bytes == 116 && contract.contribution_evaluation_bytes == 16 &&
                 contract.suffix_entry_bytes == 160 && contract.donor_bytes == 16 &&
                 contract.paired_config_bytes == 112 && contract.paired_entry_bytes == 2,
-            "Area v22 contract mismatch; stale Area libraries are incompatible");
+            "Area v24 contract mismatch; stale Area libraries are incompatible");
     auto function = metal::load_function(library, @"rypath_area_reset", why);
     auto reset = metal::load_pipeline(device, library, @"rypath_area_reset", why);
     auto prepare = metal::load_pipeline(device, library, @"rypath_area_prepare", why);
