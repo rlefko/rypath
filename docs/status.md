@@ -8,6 +8,12 @@ four-map reuse on the M4 Max. The 50 ms Cornell/Prism and 100 ms Pavilion
 budgets remain open. Fresh spectral path evaluation alone exceeds them.
 [Zero-mutation performance study](zero-mutation-performance.md)
 
+The native 960×540 investigation measures direct reuse, selective reuse and
+signed reconstruction independently. Short full-domain screens and eight held-out
+Cornell seeds favor ordinary compensated roulette for the residual. The experiment
+has not qualified a faster production configuration across all four scenes.
+[Native 540p experiments](native-540-experiments.md)
+
 The finite-depth Enhanced implementation includes reciprocal Gaussian spatial
 maps, camera-only dual-motion reprojection, owned terminal and interior
 reconnection on supported surfaces, bounded spectral suffix caching and

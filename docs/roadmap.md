@@ -281,6 +281,11 @@ and independent controls at matched quality through camera motion. The current a
 reproduce the papers' optimized reconnection implementations, and completed studies do not imply
 universal quality or performance acceptance.
 
+At native 540p, qualify first-surface direct reuse and deterministic selective
+routing against independent PT and full Enhanced. Compare complete denoised p95,
+equal-time raw and reconstructed error, and reflected detail through a camera cut.
+[Native 540p experiment and acceptance criteria](native-540-experiments.md)
+
 Broader conformance includes full OBJ non-polygon geometry, additional mesh
 formats, PBRT materials/cameras, curves, motion, and heterogeneous media.
 

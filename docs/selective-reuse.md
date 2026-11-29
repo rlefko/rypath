@@ -139,8 +139,9 @@ matched studies must be reported separately.
 
 ## Combined direct integration
 
-The integrated experimental ABI is Area 24 (136-byte configuration) and
-wavefront 28 (80-byte configuration). Direct split, compact direct continuation,
+The initial integrated routing used Area 24 (136 bytes) and wavefront 28
+(80 bytes). The ordinary-path direct collector extends the shared wavefront
+contract to 31 (84-byte configuration, 120-byte handshake) and retains Area 24. Direct split, compact direct continuation,
 and selective routing retain constants 35, 36, and 37; explicit ordinary PT
 bundle capability uses 38. The direct and layout fields occupy separate words.
 The inactive compact PT bundle disables direct collection and residual shaders;
