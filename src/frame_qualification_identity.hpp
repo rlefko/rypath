@@ -86,6 +86,13 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     if (f.status != FrameStatus::complete || f.width != c.width || f.height != c.height ||
         f.completed_samples != n)
         return fail("Qualification frame completion/dimensions mismatch");
+    if (f.enhanced_direct_split != c.enhanced_direct_split ||
+        f.direct_residual_paths != (c.enhanced_direct_split ? n : 0u) ||
+        (c.enhanced_direct_split &&
+         (!enhanced || !wavefront || c.contribution_replay != FrameContributionReplay::prefix ||
+          c.mutation_steps || c.enhanced_suffix_cache || c.enhanced_temporal_reprojection ||
+          c.area_duplication != FrameAreaDuplication::off || adaptive)))
+        return fail("Qualification direct split domain/residual accounting mismatch");
     if (f.area_path_domain != c.area_path_domain ||
         f.contribution_replay != (frame_area_contribution_family(c.area_path_domain)
                                       ? c.contribution_replay

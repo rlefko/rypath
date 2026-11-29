@@ -3217,8 +3217,136 @@ void enhanced_fresh_only_controls() {
               << " shared-AS fresh/cold-ZT/null/range/capacity/cut/retention controls passed\n";
 }
 
+void direct_split_controls() {
+    auto c = enhanced_config();
+    c.width = 7;
+    c.height = 5;
+    c.capacity = 37;
+    c.mutation_steps = 0;
+    c.contribution_replay = FrameContributionReplay::prefix;
+    c.enhanced_suffix_cache = false;
+    c.enhanced_direct_split = true;
+    for (unsigned invalid = 0; invalid < 3; ++invalid) {
+        auto bad = c;
+        if (invalid == 0)
+            bad.mutation_steps = 1;
+        if (invalid == 1)
+            bad.enhanced_suffix_cache = true;
+        if (invalid == 2)
+            bad.contribution_replay = FrameContributionReplay::full;
+        const auto rejected = build_frame_session(diffuse(), bad);
+        need(rejected.status == GeometryStatus::failure && !rejected.session,
+             "Unsupported direct split combination was accepted");
+    }
+    // R-only primary emission and sky: D is exactly empty, no Area history
+    // sample may carry the residual, and repeated frames cannot accumulate it.
+    for (auto scene : {early_emission(false), base()}) {
+        scene.max_depth = 0;
+        if (scene.geometry.instances.empty())
+            scene.environment.fill(.25f);
+        auto fresh = c;
+        fresh.area_reuse = FrameAreaReuse::fresh;
+        auto all = fresh;
+        all.enhanced_direct_split = false;
+        auto pair = FrameSessionTestAccess::build_shared_scene(scene, fresh, all);
+        need(pair.status == GeometryStatus::success, pair.diagnostic);
+        for (unsigned frame = 0; frame < 3; ++frame) {
+            const FrameRequest request{high_sample + frame, 73, {}};
+            auto a = pair.sessions[0]->submit(request), b = pair.sessions[1]->submit(request);
+            need(a.frame && b.frame, "Direct fresh oracle submission");
+            const auto ai = a.frame->wait(), bi = b.frame->wait();
+            need(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
+                 ai.diagnostic + bi.diagnostic);
+            need(ai.enhanced_direct_split && ai.direct_residual_paths == 35 &&
+                     ai.completed_evaluations == 35 && ai.fresh_candidates == 35,
+                 "Direct residual must be the same 35 fresh trajectories");
+            const auto ac = a.frame->capture(), bc = b.frame->capture();
+            need(ac.status == GeometryStatus::success && bc.status == GeometryStatus::success,
+                 ac.diagnostic + bc.diagnostic);
+            for (std::size_t pixel = 0; pixel < ac.raw_xyz.size(); ++pixel)
+                for (unsigned k = 0; k < 3; ++k) {
+                    const double x = ac.raw_xyz[pixel][k], y = bc.raw_xyz[pixel][k];
+                    const double bound = 8 * std::numeric_limits<float>::epsilon() *
+                                         std::max(std::abs(x), std::abs(y));
+                    need(std::abs(x - y) <= bound, "Primary residual versus fresh full estimator");
+                }
+        }
+    }
+    // Actual full reuse across material/endpoint cases: independent session seeds
+    // are replicates; correlated history frames and pixels are not replicates.
+    const std::array<RenderScene, 4> scenes{diffuse(), dispersive(), contribution_coating(),
+                                            enhanced_cavity()};
+    for (unsigned fixture = 0; fixture < scenes.size(); ++fixture) {
+        std::array<std::array<double, 3>, 16> differences{};
+        std::array<double, 3> reference_mean{};
+        for (unsigned seed_index = 0; seed_index < 16; ++seed_index) {
+            auto candidate = c;
+            candidate.seed = seed + 7919ull * seed_index;
+            auto reference = candidate;
+            reference.estimator = FrameEstimator::independent;
+            reference.area_path_domain = FrameAreaPathDomain::summed;
+            reference.contribution_replay = FrameContributionReplay::full;
+            reference.enhanced_direct_split = false;
+            auto a = session(scenes[fixture], candidate), b = session(scenes[fixture], reference);
+            std::unique_ptr<Frame> retained;
+            FrameCapture retained_image;
+            for (unsigned frame = 0; frame < 3; ++frame) {
+                auto af = a->submit({high_sample + frame, 73, {}}),
+                     bf = b->submit({high_sample + frame, 73, {}});
+                need(af.frame && bf.frame, "Direct mean submission");
+                const auto ai = af.frame->wait(), bi = bf.frame->wait();
+                need(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
+                     ai.diagnostic + bi.diagnostic);
+                need(ai.enhanced_direct_split && ai.direct_residual_paths == 35 &&
+                         ai.fresh_candidates == 35,
+                     "Direct frame fresh accounting");
+                const auto ac = af.frame->capture(), bc = bf.frame->capture();
+                need(ac.status == GeometryStatus::success && bc.status == GeometryStatus::success,
+                     ac.diagnostic + bc.diagnostic);
+                if (frame == 0) {
+                    retained_image = ac;
+                    retained = std::move(af.frame);
+                }
+                if (frame != 2)
+                    continue;
+                exact(retained_image, retained->capture());
+                const auto snapshot = FrameSessionTestAccess::snapshot_enhanced(*a, ai.area_serial);
+                need(snapshot.status == GeometryStatus::success, snapshot.diagnostic);
+                for (const auto &r : snapshot.history)
+                    need(r.selected_slot == 1 || r.selected_slot == 2 ||
+                             r.selected_slot == rypath::contribution_wire::enhanced_null_slot,
+                         "Complementary contribution leaked into reused history");
+                for (std::size_t pixel = 0; pixel < ac.raw_xyz.size(); ++pixel)
+                    for (unsigned k = 0; k < 3; ++k) {
+                        const auto x = double(ac.raw_xyz[pixel][k]),
+                                   y = double(bc.raw_xyz[pixel][k]);
+                        need(std::isfinite(x) && std::isfinite(y), "Nonfinite split capture");
+                        differences[seed_index][k] += (x - y) / 35.;
+                        reference_mean[k] += y / (35. * 16.);
+                    }
+            }
+        }
+        for (unsigned k = 0; k < 3; ++k) {
+            double mean = 0, var = 0;
+            for (const auto &d : differences)
+                mean += d[k] / 16.;
+            for (const auto &d : differences)
+                var += (d[k] - mean) * (d[k] - mean) / 15.;
+            const double se = std::sqrt(var / 16.);
+            const double bound =
+                5 * se + 128 * std::numeric_limits<float>::epsilon() * std::abs(reference_mean[k]);
+            std::cout << "direct_split fixture=" << fixture << " channel=" << k << " delta=" << mean
+                      << " SE=" << se << " bound=" << bound << std::endl;
+            need(std::abs(mean) <= bound, "Direct split independent-seed mean smoke gate");
+        }
+    }
+    std::cout
+        << "Direct split primary/sky/residual-accounting/material/history/mean controls passed\n";
+}
+
 int main(int argc, char **argv) {
     try {
+        const bool direct_split = argc == 2 && std::string_view(argv[1]) == "--direct-split";
         const bool adaptive_cap = argc == 2 && std::string_view(argv[1]) == "--adaptive-cap";
         const bool contribution_only =
             argc == 2 && std::string_view(argv[1]) == "--contribution-only";
@@ -3233,9 +3361,10 @@ int main(int argc, char **argv) {
         const bool enhanced_pairs = argc == 2 && std::string_view(argv[1]) == "--enhanced-pairs";
         const bool enhanced_suffix = argc == 2 && std::string_view(argv[1]) == "--enhanced-suffix";
         const bool enhanced_hybrid = argc == 2 && std::string_view(argv[1]) == "--enhanced-hybrid";
-        need(argc == 1 || adaptive_cap || event_counts || contribution_only || enhanced_only ||
-                 enhanced_nee || enhanced_hybrid || enhanced_suffix || enhanced_pairs ||
-                 enhanced_motion || enhanced_atlas || enhanced_duplication || enhanced_fresh,
+        need(argc == 1 || direct_split || adaptive_cap || event_counts || contribution_only ||
+                 enhanced_only || enhanced_nee || enhanced_hybrid || enhanced_suffix ||
+                 enhanced_pairs || enhanced_motion || enhanced_atlas || enhanced_duplication ||
+                 enhanced_fresh,
              "Expected optional --contribution-only, --enhanced, --enhanced-nee or "
              "--enhanced-hybrid, --enhanced-suffix, --enhanced-pairs, --enhanced-motion or "
              "--enhanced-atlas, --enhanced-duplication or --event-counts");
@@ -3254,6 +3383,10 @@ int main(int argc, char **argv) {
         need(capability.status == GeometryStatus::success && capability.scene,
              capability.diagnostic);
         capability.scene.reset();
+        if (direct_split) {
+            direct_split_controls();
+            return 0;
+        }
         if (adaptive_cap) {
             enhanced_adaptive_cap_controls();
             return 0;

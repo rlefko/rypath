@@ -67,6 +67,7 @@ struct WavefrontArguments {
     device rypath_enhanced_suffix_tape::Entry *enhanced_suffix [[id(wf::enhanced_suffix_id)]];
     device uint *work_list [[id(wf::work_list_id)]];
     device const rypath::enhanced_motion_wire::Donor *donors [[id(wf::donors_id)]];
+    device wire::Point *direct_residual [[id(wf::direct_residual_id)]];
 };
 inline void wavefront_fail(constant WavefrontArguments &a, uint failure) {
     atomic_fetch_or_explicit(&a.counters->failure, failure, memory_order_relaxed);
@@ -76,9 +77,10 @@ inline bool wavefront_failed(constant WavefrontArguments &a) {
 }
 inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
-    return c.pixel_count > 0 && c.capacity > 0 && c.capacity <= wf::default_capacity &&
-           c.packet <= 2 && (c.model == wire::demo_model || c.model == wire::pbrt_model) &&
-           c.group_width > 0 && c.replay_enabled <= 1 &&
+    return c.direct_split <= 1 && (!c.direct_split || wavefront_enhanced()) && c.pixel_count > 0 &&
+           c.capacity > 0 && c.capacity <= wf::default_capacity && c.packet <= 2 &&
+           (c.model == wire::demo_model || c.model == wire::pbrt_model) && c.group_width > 0 &&
+           c.replay_enabled <= 1 &&
            (c.packet_events == 1 || c.packet_events == 2 || c.packet_events == 4) &&
            c.packet_layout <= 2 && (c.packet_layout != 2 || c.packet_events == 1) &&
            (c.packet || (c.packet_events == 1 && c.packet_layout == 0)) &&
@@ -496,7 +498,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v23(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v24(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),

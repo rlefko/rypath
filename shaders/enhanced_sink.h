@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "../src/contribution_wire.h"
+#include "../src/direct_split_shared.h"
 #include "../src/enhanced_decision_shared.h"
 #include "../src/enhanced_hybrid_state_shared.h"
 #include "../src/enhanced_path_shared.h"
@@ -11,6 +12,12 @@
 #include "frame_sensor.h"
 
 namespace rypath_enhanced_runtime {
+constant bool direct_split_specialization
+    [[function_constant(rypath::wavefront_wire::direct_split_constant)]];
+inline bool direct_split_enabled(uint requested) {
+    return is_function_constant_defined(direct_split_specialization) ? direct_split_specialization
+                                                                     : requested != 0;
+}
 namespace ep = rypath_enhanced_path;
 namespace cw = rypath::contribution_wire;
 namespace rw = rypath::render_wire;
@@ -101,6 +108,9 @@ struct Sink {
     device ew::Evaluation *evaluations;
     device tape::Entry *suffixes = nullptr;
     device wf::Counters *counters = nullptr;
+    device rw::Point *direct_residual = nullptr;
+    bool direct_split() const thread { return direct_split_enabled(config.direct_split); }
+    static bool direct_slot(uint slot) { return rypath_direct_split::reused(slot); }
     ew::Record atom_record = ew::empty_record();
     ep::reuse::Scaled atom_h{.5f, 1}, atom_generation_h{.5f, 1};
 
@@ -389,6 +399,25 @@ struct Sink {
         if (fresh()) {
             const float probability =
                 (index & 1u) ? state.direct_probability : state.arrival_probability;
+            if (direct_split() && !direct_slot(index)) {
+                // Same fresh trajectory: HT compensation uses the ACTUAL
+                // discovery probability and actual chart generation density.
+                const auto residual =
+                    rypath_direct_split::residual({xyz.x, xyz.y, xyz.z}, probability, generation_h);
+                if (residual.status != ep::Status::ok) {
+                    state.failed = 1;
+                    return false;
+                }
+                const float3 sum =
+                    float3(state.requested_xyz.x, state.requested_xyz.y, state.requested_xyz.z) +
+                    float3(residual.value.x, residual.value.y, residual.value.z);
+                if (!all(isfinite(sum))) {
+                    state.failed = 1;
+                    return false;
+                }
+                state.requested_xyz = {sum.x, sum.y, sum.z};
+                xyz = 0; // Fixed complementary slots never enter the reservoir.
+            }
             auto pending = ep::prepare_update(state.selection, index, {xyz.x, xyz.y, xyz.z},
                                               probability, h, generation_h);
             for (uint ordinal = 0;
@@ -442,7 +471,16 @@ struct Sink {
         result = {state.requested_slot, state.requested_slot, 0.f, 1};
         auto value = state.requested_xyz;
         auto h = state.requested_h;
+        if (direct_split() && state.requested_slot != ep::fresh_slot &&
+            state.requested_slot != ep::null_slot && !direct_slot(state.requested_slot))
+            return false;
         if (fresh()) {
+            if (direct_split()) {
+                if (direct_residual == nullptr || has_interior())
+                    return false;
+                direct_residual[pixel] = {state.requested_xyz.x, state.requested_xyz.y,
+                                          state.requested_xyz.z};
+            }
             const auto stop = state.rr_cut ? ep::StopReason::rr_cut
                               : state.next_slot == state.selection.descriptor.slot_count
                                   ? ep::StopReason::depth_end

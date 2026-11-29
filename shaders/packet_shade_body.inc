@@ -105,7 +105,8 @@ if (wavefront_enhanced()) {
                                        a.enhanced_records,
                                        a.enhanced_evaluation,
                                        a.enhanced_suffix,
-                                       a.counters};
+                                       a.counters,
+                                       a.direct_residual};
     rypath_bdpt::packet_pt_step_enhanced(resources, state, &replay, sink);
     reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot] =
         enhanced;
@@ -161,7 +162,8 @@ if (state.complete) {
                                            a.enhanced_records,
                                            a.enhanced_evaluation,
                                            a.enhanced_suffix,
-                                           a.counters};
+                                           a.counters,
+                                           a.direct_residual};
         const auto request = a.contribution_evaluation[pixel];
         rypath::contribution_wire::Evaluation evaluated;
         if (!sink.finish(request, value, evaluated)) {

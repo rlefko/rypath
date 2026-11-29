@@ -230,6 +230,8 @@ struct FrameConfig {
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     // Effective only for Enhanced Area prefix replay; disabled mode replays suffixes.
     bool enhanced_suffix_cache = true;
+    // Experimental fixed D={N0,E1}; complement comes from the same fresh trajectory.
+    bool enhanced_direct_split = false;
     // Experimental admission of nonnull Enhanced requests; all fresh owners run.
     bool compact_enhanced_pairs = false;
     // Fresh extraction ends before temporal/spatial reuse and publishes no history.
@@ -337,6 +339,8 @@ struct FrameInfo {
     FrameAreaStencil area_stencil = FrameAreaStencil::adjacent;
     FrameAreaAtlasInfo paired_atlas{};
     FrameAreaDuplicationInfo duplication{};
+    bool enhanced_direct_split = false;
+    std::uint64_t direct_residual_paths = 0;
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     std::uint32_t contribution_depth = 0;
