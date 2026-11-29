@@ -168,6 +168,39 @@ void enhanced_configuration() {
                                      "paired-gaussian16",
                                      "--area-spatial-mode",
                                      "stochastic-shared"});
+    compact_options.compact_selective = true;
+    compact_options.selective_tile_size = 64;
+    const auto combined = viewer::frame_configuration(compact_options);
+    require(combined.compact_selective && combined.selective_tile_size == 64 &&
+                combined.compact_direct_residual && combined.enhanced_direct_split,
+            "Viewer retains both compact execution policies and mask layout");
+    const auto pure_selective = viewer::frame_configuration(accepted({"--scene",
+                                                                      "fixture.pbrt",
+                                                                      "--estimator",
+                                                                      "area-replay",
+                                                                      "--area-path-domain",
+                                                                      "enhanced",
+                                                                      "--area-contribution-replay",
+                                                                      "prefix",
+                                                                      "--mutations",
+                                                                      "0",
+                                                                      "--area-stencil",
+                                                                      "paired-gaussian16",
+                                                                      "--area-spatial-mode",
+                                                                      "stochastic-shared",
+                                                                      "--selective-reuse",
+                                                                      "eighth",
+                                                                      "--selective-execution",
+                                                                      "compact",
+                                                                      "--selective-layout",
+                                                                      "blocks64"}));
+    require(pure_selective.compact_selective && pure_selective.selective_tile_size == 64 &&
+                !pure_selective.enhanced_direct_split,
+            "Viewer parser routes pure compact selective execution");
+    rejected({"--demo", "--selective-execution", "compact"}, "Compact needs selective mask");
+    rejected({"--demo", "--selective-layout", "blocks64"}, "Layout needs selective mask");
+    rejected({"--demo", "--selective-execution", "fast"}, "Invalid selective execution");
+    rejected({"--demo", "--selective-layout", "blocks16"}, "Invalid selective layout");
     require(viewer::frame_configuration(compact_options).compact_direct_residual,
             "Viewer exposes combined compact continuation");
     rejected({"--demo", "--area-direct-continuation", "compact"}, "Compact needs direct split");

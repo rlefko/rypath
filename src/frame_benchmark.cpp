@@ -72,7 +72,10 @@ struct Options {
     bool compact_enhanced_pairs = false;
     rypath::FrameAreaReuse area_reuse = rypath::FrameAreaReuse::full;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    bool compact_selective = false;
+    std::uint32_t selective_tile_size = 1;
     std::uint32_t selective_area_pixels = 0, selective_pair_pixels = 0;
+    std::uint32_t selective_pt_paths = 0, selective_area_paths = 0;
     rypath::FrameSpatialMode spatial_mode = rypath::FrameSpatialMode::all;
     bool enhanced_temporal_reprojection = false;
     rypath::FrameAreaDuplication area_duplication = rypath::FrameAreaDuplication::off;
@@ -193,6 +196,8 @@ const char *usage =
     "  [--area-direct-continuation canonical|compact (experimental; default: canonical)]\n"
     "  [--area-direct-split on|off (experimental N0/E1 reuse plus fresh residual)]\n"
     "  [--area-suffix-cache on|off (Enhanced sequential suffix replay; default: on)]\n"
+    "  [--selective-layout interleaved|blocks64 (default: interleaved)]\n"
+    "  [--selective-execution mixed|compact (default: mixed)]\n"
     "  [--selective-reuse full|eighth|quarter|half|guide (experimental Area routing)]\n"
     "  [--area-reuse full|fresh (Enhanced fresh diagnostic; default: full)]\n"
     "  [--area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)]\n"
@@ -399,6 +404,14 @@ std::string parse(int argc, char **argv, Options &o) {
             if (value != "on" && value != "off")
                 return "area direct split must be on or off";
             o.enhanced_direct_split = value == "on";
+        } else if (key == "--selective-layout") {
+            if (value != "interleaved" && value != "blocks64")
+                return "selective layout must be interleaved or blocks64";
+            o.selective_tile_size = value == "blocks64" ? 64u : 1u;
+        } else if (key == "--selective-execution") {
+            if (value != "mixed" && value != "compact")
+                return "selective execution must be mixed or compact";
+            o.compact_selective = value == "compact";
         } else if (key == "--selective-reuse") {
             if (value == "full")
                 o.selective_reuse = rypath_selective::Mode::full;
@@ -594,6 +607,10 @@ std::string parse(int argc, char **argv, Options &o) {
          o.history_cap_policy != rypath::FrameHistoryCapPolicy::fixed))
         return "direct split requires Enhanced prefix Area, zero mutations, "
                "suffix/motion/duplication off and fixed history cap";
+    if (o.selective_tile_size != 1 && o.selective_reuse == rypath_selective::Mode::full)
+        return "selective layout requires a selective mask";
+    if (o.compact_selective && o.selective_reuse == rypath_selective::Mode::full)
+        return "compact selective execution requires a selective mask";
     if (o.selective_reuse != rypath_selective::Mode::full &&
         (o.estimator != rypath::FrameEstimator::area_replay ||
          o.execution != rypath::FrameExecution::wavefront ||
@@ -954,7 +971,10 @@ struct Observation : rypath::FrameStatisticsSample {
     bool stochastic_spatial_pairs = false;
     rypath::FrameAreaReuse area_reuse = rypath::FrameAreaReuse::full;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    bool compact_selective = false;
+    std::uint32_t selective_tile_size = 1;
     std::uint32_t selective_area_pixels = 0, selective_pair_pixels = 0;
+    std::uint32_t selective_pt_paths = 0, selective_area_paths = 0;
     rypath::FrameSpatialMode spatial_mode = rypath::FrameSpatialMode::all;
     std::uint32_t stochastic_forward_atlas = 0, stochastic_canonical_atlas = 0;
     bool enhanced_temporal_reprojection_requested = false;
@@ -1224,6 +1244,10 @@ struct Report {
             << quote(rypath::frame_mutation_policy_name(options.mutation_policy))
             << ",\"requested_area_reuse\":"
             << quote(rypath::frame_area_reuse_name(options.area_reuse))
+            << ",\"selective_layout_requested\":"
+            << quote(rypath_selective::layout_name(options.selective_tile_size))
+            << ",\"selective_execution_requested\":"
+            << quote(options.compact_selective ? "compact" : "mixed")
             << ",\"selective_reuse_requested\":"
             << quote(rypath_selective::name(options.selective_reuse))
             << ",\"effective_area_reuse\":"
@@ -1609,6 +1633,11 @@ struct Report {
                 << ",\"direct_residual_paths\":" << f.direct_residual_paths
                 << ",\"area_reuse\":" << quote(rypath::frame_area_reuse_name(f.area_reuse))
                 << ",\"selective_reuse\":" << quote(rypath_selective::name(f.selective_reuse))
+                << ",\"selective_layout\":"
+                << quote(rypath_selective::layout_name(f.selective_tile_size))
+                << ",\"selective_execution\":" << quote(f.compact_selective ? "compact" : "mixed")
+                << ",\"selective_pt_paths\":" << f.selective_pt_paths
+                << ",\"selective_area_paths\":" << f.selective_area_paths
                 << ",\"selective_area_pixels\":" << f.selective_area_pixels
                 << ",\"selective_pair_pixels\":" << f.selective_pair_pixels
                 << ",\"stochastic_spatial_pairs\":"
@@ -2112,6 +2141,8 @@ int run(const Options &options) {
         config.spatial_mode = options.spatial_mode;
         config.area_reuse = options.area_reuse;
         config.selective_reuse = options.selective_reuse;
+        config.compact_selective = options.compact_selective;
+        config.selective_tile_size = options.selective_tile_size;
         config.enhanced_temporal_reprojection = options.enhanced_temporal_reprojection;
         config.area_duplication =
             options.history_cap_policy == rypath::FrameHistoryCapPolicy::duplication
@@ -2260,6 +2291,8 @@ int run(const Options &options) {
                         info.duplication.mode == config.area_duplication &&
                         info.area_reuse == options.area_reuse &&
                         info.selective_reuse == options.selective_reuse &&
+                        info.compact_selective == options.compact_selective &&
+                        info.selective_tile_size == options.selective_tile_size &&
                         (options.area_reuse != rypath::FrameAreaReuse::fresh ||
                          (!info.history_used && info.history_generation == 0 &&
                           info.temporal_candidates == 0 && info.spatial_candidates == 0)) &&
@@ -2374,7 +2407,8 @@ int run(const Options &options) {
                         report.physical_source_identity,
                         info.coating_proposal == rypath::FrameCoatingProposal::shared_diffuse,
                         info.coherent_film_jitter, rypath_selective::name(info.selective_reuse),
-                        info.enhanced_direct_split, info.compact_direct_residual);
+                        info.enhanced_direct_split, info.compact_direct_residual,
+                        info.selective_tile_size);
                     observation.leaf_texture_graphs = info.leaf_texture_graphs;
                     if (report.effective_texture_graphs &&
                         *report.effective_texture_graphs != info.leaf_texture_graphs)
@@ -2402,6 +2436,10 @@ int run(const Options &options) {
                     observation.spatial_mode = info.spatial_mode;
                     observation.area_reuse = info.area_reuse;
                     observation.selective_reuse = info.selective_reuse;
+                    observation.compact_selective = info.compact_selective;
+                    observation.selective_tile_size = info.selective_tile_size;
+                    observation.selective_pt_paths = info.selective_pt_paths;
+                    observation.selective_area_paths = info.selective_area_paths;
                     observation.selective_area_pixels = info.selective_area_pixels;
                     observation.selective_pair_pixels = info.selective_pair_pixels;
                     observation.stochastic_forward_atlas = info.stochastic_forward_atlas;
@@ -2773,6 +2811,16 @@ int run(const Options &options) {
                      frame_info.coating_proposal_capability_verified ? "true" : "false"},
                     {"rypath.frame.coating_proposal_source",
                      rypath::frame_coating_proposal_source_name(frame_info.coating_proposal)},
+                    {"rypath.frame.selective_reuse",
+                     rypath_selective::name(frame_info.selective_reuse)},
+                    {"rypath.frame.selective_layout",
+                     rypath_selective::layout_name(frame_info.selective_tile_size)},
+                    {"rypath.frame.selective_execution",
+                     frame_info.compact_selective ? "compact" : "mixed"},
+                    {"rypath.frame.selective_area_pixels",
+                     std::to_string(frame_info.selective_area_pixels)},
+                    {"rypath.frame.selective_pair_pixels",
+                     std::to_string(frame_info.selective_pair_pixels)},
                     {"rypath.frame.output", "raw-unexposed-unclamped"}};
                 if (!options.capture.empty())
                     capture.image(film, true, metadata);

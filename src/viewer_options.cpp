@@ -41,6 +41,8 @@ const char *usage() {
            "  --area-temporal-reprojection off|dual  Enhanced motion donor selection (default: "
            "off)\n"
            "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
+           "  --selective-execution mixed|compact  specialize fresh work queues\n"
+           "  --selective-layout interleaved|blocks64  fixed screen mask layout\n"
            "  --selective-reuse full|eighth|quarter|half|guide  select the Enhanced pixel domain\n"
            "  --area-direct-split off|on  reuse first-surface direct light with a fresh residual\n"
            "  --area-direct-continuation canonical|compact  fresh residual execution\n"
@@ -87,6 +89,8 @@ FrameConfig frame_configuration(const Options &o) {
     c.enhanced_direct_split = o.enhanced_direct_split;
     c.compact_direct_residual = o.compact_direct_residual;
     c.selective_reuse = o.selective_reuse;
+    c.compact_selective = o.compact_selective;
+    c.selective_tile_size = o.selective_tile_size;
     if (o.enhanced_direct_split)
         c.enhanced_suffix_cache = false;
     c.enhanced_history_cap = o.enhanced_history_cap;
@@ -207,6 +211,14 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 }
             if (!matched)
                 return "selective reuse must be full, eighth, quarter, half, or guide";
+        } else if (key == "--selective-layout") {
+            if (value != "interleaved" && value != "blocks64")
+                return "selective layout must be interleaved or blocks64";
+            o.selective_tile_size = value == "blocks64" ? 64u : 1u;
+        } else if (key == "--selective-execution") {
+            if (value != "mixed" && value != "compact")
+                return "selective execution must be mixed or compact";
+            o.compact_selective = value == "compact";
         } else if (key == "--area-direct-continuation") {
             if (value != "canonical" && value != "compact")
                 return "area direct continuation must be canonical or compact";
@@ -319,6 +331,9 @@ std::string parse_options(int argc, char **argv, Options &o) {
     if (o.enhanced_temporal_reprojection && (o.estimator != FrameEstimator::area_replay ||
                                              o.area_path_domain != FrameAreaPathDomain::enhanced))
         return "dual temporal reprojection requires Enhanced Area replay";
+    if ((o.compact_selective || o.selective_tile_size != 1) &&
+        o.selective_reuse == rypath_selective::Mode::full)
+        return "selective execution/layout requires a selective mask";
     if (o.selective_reuse != rypath_selective::Mode::full &&
         (o.estimator != FrameEstimator::area_replay ||
          o.area_path_domain != FrameAreaPathDomain::enhanced ||

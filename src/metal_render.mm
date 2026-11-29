@@ -98,7 +98,15 @@ constexpr std::size_t area_cross_target_pixel_bytes(const FrameConfig &config) {
                        ? enhanced_cross_target_bytes
                        : sizeof(float));
 }
+bool frame_selective_compact(const FrameConfig &config) {
+    return config.compact_selective && config.selective_reuse != rypath_selective::Mode::full;
+}
 std::string validate_area_reuse(const FrameConfig &config) {
+    if (config.compact_selective && config.selective_reuse == rypath_selective::Mode::full)
+        return "Compact selective execution requires a selective mask";
+    if (!rypath_selective::valid_tile(config.selective_tile_size) ||
+        (config.selective_reuse == rypath_selective::Mode::full && config.selective_tile_size != 1))
+        return "Invalid or inactive selective layout";
     if (!rypath_selective::valid(config.selective_reuse))
         return "Invalid selective reuse policy";
     if (config.selective_reuse != rypath_selective::Mode::full &&
@@ -2700,7 +2708,7 @@ struct FrameSession::Impl {
     id<MTLComputePipelineState> initialize = nil, resolve = nil;
     id<MTLBuffer> cie = nil;
     id<MTLLibrary> frame_library = nil;
-    std::shared_ptr<FrameWavefrontPrograms> wavefront;
+    std::shared_ptr<FrameWavefrontPrograms> wavefront, selective_pt_wavefront;
     std::shared_ptr<FrameAreaPrograms> area;
     std::shared_ptr<FrameMotionPrograms> motion;
     std::shared_ptr<FrameDuplicationPrograms> duplication;
@@ -3128,8 +3136,30 @@ struct FrameSession::Impl {
                 if (*buffer == nil)
                     *buffer = sentinel;
         }
-        if (config.execution == FrameExecution::wavefront)
-            return prepare_wavefront(library);
+        if (config.execution == FrameExecution::wavefront) {
+            auto error = prepare_wavefront(library);
+            if (!error.empty() || !frame_selective_compact(config))
+                return error;
+            const auto original_config = config;
+            const auto original_wavefront = wavefront;
+            const auto original_state_bytes = state_bytes, original_slot_bytes = slot_bytes;
+            const auto original_diffuse = diffuse_events;
+            const auto original_leaf = leaf_texture_graphs;
+            config.enhanced_direct_split = false;
+            config.compact_direct_residual = false;
+            config.estimator = FrameEstimator::independent;
+            config.area_path_domain = FrameAreaPathDomain::summed;
+            config.contribution_replay = FrameContributionReplay::full;
+            error = prepare_wavefront(library, true);
+            selective_pt_wavefront = wavefront;
+            config = original_config;
+            wavefront = original_wavefront;
+            state_bytes = original_state_bytes;
+            slot_bytes = original_slot_bytes;
+            diffuse_events = original_diffuse;
+            leaf_texture_graphs = original_leaf;
+            return error;
+        }
         const auto stride =
             r.parameters.packet_transport ? r.parameters.packet_lane_bytes : sizeof(wire::Sample);
         tile_count = std::min<std::size_t>(
@@ -3159,7 +3189,7 @@ struct FrameSession::Impl {
     }
     bool diffuse_events = false;
     bool coating_capability_verified = false;
-    std::string prepare_wavefront(id<MTLLibrary> library) {
+    std::string prepare_wavefront(id<MTLLibrary> library, bool selective_pt_variant = false) {
         auto &r = *renderer->impl_;
         NSString *shade_entry = @"rypath_wavefront_shade_scalar";
         if (r.parameters.packet_transport) {
@@ -3197,7 +3227,7 @@ struct FrameSession::Impl {
             return error;
         wavefront = std::make_shared<FrameWavefrontPrograms>();
         auto handshake =
-            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v27", error);
+            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v28", error);
         if (handshake == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(wavefront_wire::Contract)
@@ -3354,7 +3384,19 @@ struct FrameSession::Impl {
                                          type:MTLDataTypeBool
                                       atIndex:wavefront_wire::enhanced_mode_constant];
         const bool selective = config.selective_reuse != rypath_selective::Mode::full;
-        [transport_constants setConstantValue:&selective
+        bool pt_bundle_capability = false;
+        for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
+            pt_bundle_capability |= value.index == wavefront_wire::selective_pt_bundle_constant &&
+                                    value.type == MTLDataTypeBool;
+        if (frame_selective_compact(config) && !pt_bundle_capability)
+            return "Selected shade kernel lacks selective PT bundle capability";
+        if (pt_bundle_capability)
+            [transport_constants setConstantValue:&selective_pt_variant
+                                             type:MTLDataTypeBool
+                                          atIndex:wavefront_wire::selective_pt_bundle_constant];
+        const bool selective_shade =
+            selective && (!frame_selective_compact(config) || selective_pt_variant);
+        [transport_constants setConstantValue:&selective_shade
                                          type:MTLDataTypeBool
                                       atIndex:wavefront_wire::selective_reuse_constant];
         if (contribution) {
@@ -3370,6 +3412,9 @@ struct FrameSession::Impl {
                 return "Metal wavefront contribution specialization missing; rebuild the metallib";
         }
         MTLFunctionConstantValues *policy_constants = [transport_constants copy];
+        [policy_constants setConstantValue:&selective
+                                      type:MTLDataTypeBool
+                                   atIndex:wavefront_wire::selective_reuse_constant];
         if (policy_constants == nil)
             return "Wavefront policy specialization constants allocation failed";
         const std::uint32_t packet_layout = static_cast<std::uint32_t>(config.packet_layout);
@@ -3399,7 +3444,7 @@ struct FrameSession::Impl {
         wavefront->reset = load_count(@"rypath_wavefront_reset");
         if (wavefront->reset == nil)
             return error;
-        if (frame_pair_compaction_enabled(config)) {
+        if (frame_pair_compaction_enabled(config) || frame_selective_compact(config)) {
             wavefront->admit_all_pixels = load(@"rypath_wavefront_admit_all_pixels");
             if (wavefront->admit_all_pixels == nil)
                 return error;
@@ -3502,7 +3547,8 @@ struct FrameSession::Impl {
         const std::uint64_t done_bytes =
             std::uint64_t(config.width) * config.height * sizeof(std::uint32_t);
         const std::uint64_t work_list_bytes =
-            frame_pair_compaction_enabled(config) ? done_bytes : 16;
+            (frame_pair_compaction_enabled(config) || frame_selective_compact(config)) ? done_bytes
+                                                                                       : 16;
         const auto argument_bytes = wavefront->argument_encoder.encodedLength;
         slot_bytes = 2 * raw_bytes + done_bytes + state_allocation + 16 +
                      3 * std::uint64_t(config.capacity) * sizeof(std::uint32_t) +
@@ -3715,7 +3761,7 @@ struct FrameSession::Impl {
         area = std::make_shared<FrameAreaPrograms>();
         history = std::make_shared<FrameAreaHistory>();
         std::string error;
-        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v23", error);
+        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v24", error);
         if (probe == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(area_wire::Contract)
@@ -4162,6 +4208,7 @@ struct FrameSession::Impl {
                 spatial.canonical,
                 config.enhanced_history_cap,
                 static_cast<std::uint32_t>(config.selective_reuse),
+                config.selective_tile_size,
                 static_cast<std::uint32_t>(config.history_cap_policy),
                 config.enhanced_direct_split ? 1u : 0u};
             std::memcpy(b.config[index].contents, &cfg, sizeof(cfg));
@@ -4243,7 +4290,9 @@ struct FrameSession::Impl {
             pixels > std::numeric_limits<std::size_t>::max() / sizeof(wavefront_wire::Word))
             return "Wavefront work-list byte count overflow";
         const auto work_list_bytes =
-            frame_pair_compaction_enabled(config) ? pixels * sizeof(wavefront_wire::Word) : 16;
+            (frame_pair_compaction_enabled(config) || frame_selective_compact(config))
+                ? pixels * sizeof(wavefront_wire::Word)
+                : 16;
         const auto state_allocation = std::size_t(config.capacity) * state_bytes;
         const bool separated = config.packet_layout != FramePacketLayout::packed;
         const bool hero = r.parameters.packet_transport == 2;
@@ -4478,6 +4527,8 @@ struct FrameSession::Impl {
         std::shared_ptr<FrameMotionPrograms> motion_programs;
         std::shared_ptr<FrameDuplicationPrograms> duplication_programs;
         std::shared_ptr<FrameAreaHistory> history;
+        bool selective_pt_part = false, selective_fresh_prepared = false;
+        std::shared_ptr<FrameWavefrontPrograms> selective_enhanced_programs;
         bool motion_generate = false, motion_mapped = false, motion_validated = false;
         unsigned motion_destination = 0;
         wire::Parameters motion_parameters{};
@@ -4519,6 +4570,10 @@ struct FrameSession::Impl {
                     kind = "spatial";
                     index = area_leaf - 3;
                 }
+            }
+            if (history && frame_selective_compact(config) && area_leaf == 0 && !area_finalizing) {
+                kind = selective_pt_part ? "fresh-independent" : "fresh-enhanced";
+                index = 0;
             }
             const double begin = command.GPUStartTime, end = command.GPUEndTime;
             const bool valid =
@@ -4650,6 +4705,13 @@ struct FrameSession::Impl {
                         config.enhanced_direct_split ? selective_area_pixels : 0u;
                     frame->info.selective_area_pixels = selective_area_pixels;
                     frame->info.selective_pair_pixels = mutation_counters.selective_pair_pixels;
+                    if (frame_selective_compact(config) &&
+                        (frame->info.selective_area_paths != selective_area_pixels ||
+                         std::uint64_t(frame->info.selective_pt_paths) +
+                                 frame->info.selective_area_paths !=
+                             pixels)) {
+                        error = "Selective fresh route path accounting mismatch";
+                    }
                     const bool accounting =
                         config.area_path_domain == FrameAreaPathDomain::enhanced
                             ? valid_enhanced_area_evaluation_accounting(
@@ -4671,7 +4733,7 @@ struct FrameSession::Impl {
                                       frame->info.completed_evaluations,
                                       frame->info.cached_evaluations,
                                       frame->info.logical_evaluations);
-                    if (!accounting ||
+                    if (!error.empty() || !accounting ||
                         frame->info.compacted_null_evaluations >
                             frame->info.analytic_null_evaluations ||
                         (!frame_pair_compaction_enabled(config) &&
@@ -4794,7 +4856,8 @@ struct FrameSession::Impl {
                 fail("GPU suffix cache counter accounting mismatch");
                 return;
             }
-            const bool compact_pairs = frame_pair_compaction_enabled(config);
+            const bool selective_fresh = frame_selective_compact(config) && area_leaf == 0;
+            const bool compact_pairs = frame_pair_compaction_enabled(config) || selective_fresh;
             if ((!compact_pairs && counters.work_count) ||
                 (compact_pairs &&
                  (counters.work_count > pixels ||
@@ -4809,7 +4872,7 @@ struct FrameSession::Impl {
             if (counters.failure || counters.null_completed > counters.completed ||
                 (config.area_path_domain != FrameAreaPathDomain::enhanced &&
                  counters.null_completed) ||
-                (history && area_leaf == 0 && counters.null_completed) ||
+                (history && area_leaf == 0 && counters.null_completed && !selective_fresh) ||
                 counters.completed > pixels || counters.next_pixel > pixels ||
                 counters.current > config.capacity || counters.out || counters.free ||
                 counters.refill_begin || counters.next_pixel < counters.completed ||
@@ -4848,8 +4911,9 @@ struct FrameSession::Impl {
                 frame->info.completed_evaluations +=
                     (counters.completed - leaf_completed) -
                     (counters.null_completed - leaf_null_completed);
-                frame->info.analytic_null_evaluations +=
-                    counters.null_completed - leaf_null_completed;
+                if (!selective_fresh)
+                    frame->info.analytic_null_evaluations +=
+                        counters.null_completed - leaf_null_completed;
                 frame->info.cached_evaluations += pending_cached_evaluations;
                 pending_cached_evaluations = 0;
                 frame->info.logical_evaluations = frame->info.completed_evaluations +
@@ -4858,12 +4922,20 @@ struct FrameSession::Impl {
                 if (!history)
                     frame->info.completed_samples = counters.completed;
                 if (counters.completed == pixels) {
-                    if (compact_pairs)
+                    if (compact_pairs && !selective_fresh)
                         frame->info.compacted_null_evaluations += counters.null_completed;
+                    if (selective_fresh) {
+                        if (selective_pt_part)
+                            frame->info.selective_pt_paths =
+                                counters.completed - counters.null_completed;
+                        else
+                            frame->info.selective_area_paths =
+                                counters.completed - counters.null_completed;
+                    }
                     for (unsigned op = 0; op < 3; ++op)
                         frame->info.enhanced_suffix_hits[op] += counters.suffix_hits[op];
                     frame->info.enhanced_suffix_misses += counters.suffix_misses;
-                    if (!history || area_leaf == 0) {
+                    if (!history || (area_leaf == 0 && !selective_pt_part)) {
                         frame->info.fresh_candidates = pixels;
                     }
                     if (!history) {
@@ -4878,6 +4950,17 @@ struct FrameSession::Impl {
             if (counters.completed == pixels) {
                 if (!history) {
                     frame->completed.notify_all();
+                    return;
+                }
+                if (selective_fresh && selective_pt_part) {
+                    selective_pt_part = false;
+                    programs = selective_enhanced_programs;
+                    first = true;
+                    variant = 0;
+                    leaf_completed = leaf_null_completed = 0;
+                    leaf_packet_step_invocations = 0;
+                    leaf_admitted_work_count.reset();
+                    launch();
                     return;
                 }
                 area_merge = static_cast<int>(area_leaf);
@@ -4964,7 +5047,38 @@ struct FrameSession::Impl {
                 // in-flight command observes mutation of this slot-owned config.
                 auto *wavefront_config = static_cast<wavefront_wire::Config *>(b.config.contents);
                 wavefront_config->mapped_evaluation = motion_mapped && reverse ? 1u : 0u;
+                wavefront_config->direct_split = !selective_pt_part && config.enhanced_direct_split;
+                wavefront_config->compact_direct_residual =
+                    !selective_pt_part && config.compact_direct_residual;
+                const bool selective_fresh = frame_selective_compact(config) && history &&
+                                             area_leaf == 0 && !area_finalizing;
                 wavefront_config->selective_fresh = history && area_leaf == 0 && !area_finalizing;
+                wavefront_config->compact_enhanced_pairs =
+                    frame_pair_compaction_enabled(config) || selective_fresh;
+                wavefront_config->contribution_mode =
+                    selective_pt_part ? 0u : static_cast<std::uint32_t>(config.area_path_domain);
+                wavefront_config->contribution_depth =
+                    selective_pt_part ? 0u
+                                      : (frame_area_contribution_family(config.area_path_domain)
+                                             ? parameters.max_depth
+                                             : 0u);
+                wavefront_config->contribution_target_scale =
+                    selective_pt_part ? 0.f
+                                      : (frame_area_contribution_family(config.area_path_domain)
+                                             ? config.target_scale
+                                             : 0.f);
+                wavefront_config->contribution_replay =
+                    !selective_pt_part && frame_area_contribution_family(config.area_path_domain)
+                        ? static_cast<std::uint32_t>(config.contribution_replay)
+                        : 0u;
+                wavefront_config->contribution_serial_low =
+                    !selective_pt_part && frame_area_contribution_family(config.area_path_domain)
+                        ? static_cast<std::uint32_t>(frame->info.area_serial)
+                        : 0u;
+                wavefront_config->contribution_serial_high =
+                    !selective_pt_part && frame_area_contribution_family(config.area_path_domain)
+                        ? static_cast<std::uint32_t>(frame->info.area_serial >> 32)
+                        : 0u;
                 const auto &evaluation_parameters =
                     reverse ? source_context.parameters : parameters;
                 const auto &evaluation_texture = reverse ? source_context.texture : texture;
@@ -5224,18 +5338,21 @@ struct FrameSession::Impl {
                                           "area.finalize");
                         if (duplication_programs)
                             duplication_dispatch(duplication_programs->count, true);
-                    } else if (first) {
+                    } else if (first && !(frame_selective_compact(config) && area_leaf == 0 &&
+                                          selective_fresh_prepared)) {
                         const bool mutation = area_leaf >= area_wire::mutation_config_begin &&
                                               area_leaf < area_wire::temporal_reverse_config;
                         area_dispatch(
                             mutation ? area_programs->mutation_prepare : area_programs->prepare,
                             area_leaf, pixels, mutation ? "area.mutation_prepare" : "area.prepare");
+                        if (frame_selective_compact(config) && area_leaf == 0)
+                            selective_fresh_prepared = true;
                     }
                 }
                 if (!area_finalizing && first) {
                     generic(programs->reset, std::uint64_t(config.width) * config.height, false,
                             "wavefront.reset");
-                    if (frame_pair_compaction_enabled(config)) {
+                    if (frame_pair_compaction_enabled(config) || selective_fresh) {
                         generic(programs->admit_all_pixels,
                                 std::uint64_t(config.width) * config.height, false,
                                 "wavefront.admit_all_pixels");
@@ -5571,6 +5688,8 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
         frame->info.spatial_mode = c.spatial_mode;
         frame->info.area_reuse = c.area_reuse;
         frame->info.selective_reuse = c.selective_reuse;
+        frame->info.compact_selective = c.compact_selective;
+        frame->info.selective_tile_size = c.selective_tile_size;
         frame->info.enhanced_temporal_reprojection_requested = c.enhanced_temporal_reprojection;
         frame->info.enhanced_temporal_reprojection = frame_motion_enabled(c);
         frame->info.contribution_depth =
@@ -5624,6 +5743,11 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
             auto runner = std::make_shared<Impl::Runner>();
             runner->frame = frame;
             runner->programs = impl_->wavefront;
+            if (frame_selective_compact(c)) {
+                runner->selective_pt_part = true;
+                runner->selective_enhanced_programs = impl_->wavefront;
+                runner->programs = impl_->selective_pt_wavefront;
+            }
             runner->renderer = &r;
             runner->config = c;
             runner->parameters = p;
@@ -5667,7 +5791,7 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
                         c.selective_reuse, c.selective_reuse,
                         same_area_evaluation_context(history.contexts[history.front],
                                                      history.contexts[destination_index]),
-                        true)) {
+                        true, c.selective_tile_size, c.selective_tile_size)) {
                     history.valid = false;
                     history.geometry_valid = false;
                 }
@@ -6185,7 +6309,10 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
         // fresh extraction with the cold full arm's captured temporal reservoir.
         // Stencil changes spatial source domains, never an execution-only toggle.
         a.area_stencil == b.area_stencil && a.spatial_mode == b.spatial_mode &&
-        a.selective_reuse == b.selective_reuse && a.enhanced_history_cap == b.enhanced_history_cap;
+        a.selective_reuse == b.selective_reuse && /* Compact/mixed is an explicit test-only
+                                                     execution oracle contrast. */
+        a.selective_tile_size == b.selective_tile_size &&
+        a.enhanced_history_cap == b.enhanced_history_cap;
     // A coating-policy contrast is an explicit statistical test arm, like the existing
     // fresh/full contrast above; all other physical configuration remains matched.
     if (!same) {

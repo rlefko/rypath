@@ -53,9 +53,19 @@ a different derivation and is not implemented. The existing source-target MIS
 foundation is recorded in [Enhanced transport](restir-enhanced.md) and
 [Veach's transport framework](https://www.graphics.stanford.edu/papers/veach_thesis/).
 
-The current implementation branches between the ordinary and Enhanced walk in
-one shade kernel. Neighboring routes can diverge, and the compiled kernel may
-retain Enhanced state costs. Lower coverage alone does not guarantee lower time.
+`--selective-execution mixed` branches between ordinary and Enhanced walks in
+one shade kernel. `compact` runs separate inactive PT and active Enhanced fresh
+work lists, with specialized shade programs. Each pixel is admitted once;
+excluded queue owners are scheduling placeholders, not traced samples. The
+untouched active fresh sample survives the PT subpass. Replay preparation occurs
+once and nonfresh reuse retains the same restricted-map law.
+
+`--selective-layout blocks64` applies the same rank to `(x/64,y/64)`, assigning
+coherent 64-pixel blocks before transport. Partial raster blocks make exact
+coverage differ slightly from nominal fractions; actual counts are reported.
+`interleaved` remains the default. Neither layout changes the per-pixel law.
+Layout is part of sampling identity and history compatibility. Lower coverage
+alone does not guarantee lower time.
 
 ## History, ABI and evidence
 
@@ -66,7 +76,7 @@ reservoir history and cached geometry. Inactive history records are explicitly
 invalid. No history crosses from a previously unselected domain to a selected
 one. The all-full policy retains its existing history rules.
 
-Area contract 23 and integrated wavefront contract 27 append explicit routing fields and
+Area contract 24 and integrated wavefront contract 28 append explicit routing fields and
 resource bindings; old libraries fail the existing version/size handshake. The
 raw buffer, retained PT plane, mask, and geometry remain owned until command
 completion. Added allocations enter existing workspace budgets.
@@ -102,3 +112,43 @@ exposed replay-based RNG initialization on inactive pixels; ordinary sample/lens
 initialization and ordinary continuation RNG repair that contract. These checks
 are on this change; earlier scene-quality measurements remain inherited.
 Four-scene timing and held-out fidelity are still pending.
+
+## Compact validation scope
+
+The compact shader uses an explicit ordinary-PT program capability, rather than
+inferring routing from the Enhanced flag. This keeps future residual-only shader
+programs from being mistaken for inactive PT. Per-frame `selective_pt_paths` and
+`selective_area_paths` must sum to raster pixels, and the latter must equal the
+actual mask count. Dense logical proposals remain separate from physical paths.
+
+Fixed-mask qualification reports raw/reconstructed metrics for selected and
+inactive populations and their two-pixel mask-boundary and interior strata.
+`--metric-region NAME,X0,Y0,X1,Y1` additionally records protected scene ROIs.
+Guide masks are omitted from fixed CPU cohorts because their geometry-derived
+selection must be captured separately. Metrics are computed after timed rendering.
+
+The earlier mixed Cornell screen at revision `a1b542f` retained native inactive
+raw PT equality, but missed the timing target at all tested coverages and worsened
+reconstructed MSE against PT for its single exploratory endpoint. Those results
+are historical exploratory evidence, not compact timing or held-out validation.
+The first compact GPU prototype failed because queue validation rejected
+scheduling nulls in ordinary PT. The current guard admits them only for the
+explicit compact selective fresh PT program, while retaining all work/count
+constraints and the ordinary-PT rejection. Compact GPU controls and native
+matched studies must be reported separately.
+
+## Combined direct integration
+
+The integrated experimental ABI is Area 24 (136-byte configuration) and
+wavefront 28 (80-byte configuration). Direct split, compact direct continuation,
+and selective routing retain constants 35, 36, and 37; explicit ordinary PT
+bundle capability uses 38. The direct and layout fields occupy separate words.
+The inactive compact PT bundle disables direct collection and residual shaders;
+active Enhanced owners retain the chosen direct continuation. Final inactive
+readout restores only its independent PT estimate. These remain opt-in flags;
+unsupported direct/reprojection/suffix/mutation combinations fail explicitly.
+
+The viewer accepts both selective flags, propagates them to immutable sessions,
+and reports requested/effective layouts, execution modes and physical route
+counts in measurements and captures. The integrated qualifier retains horizons,
+progressive raw metrics and protected ROI reporting alongside mask populations.

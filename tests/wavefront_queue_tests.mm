@@ -33,9 +33,9 @@ namespace {
 using namespace rypath;
 namespace wf = wavefront_wire;
 namespace aw = area_wire;
-static_assert(wf::contract == 27 && sizeof(wf::Contract) == 112 && sizeof(wf::Config) == 80);
+static_assert(wf::contract == 28 && sizeof(wf::Contract) == 112 && sizeof(wf::Config) == 80);
 static_assert(wf::contribution_evaluation_id == 18 && wf::contribution_state_id == 19);
-static_assert(aw::contract == 23 && sizeof(aw::Contract) == 48 && sizeof(aw::Config) == 132);
+static_assert(aw::contract == 24 && sizeof(aw::Contract) == 48 && sizeof(aw::Config) == 136);
 static_assert(contribution_wire::enhanced_canonical_law == 4 && enhanced_wire::record_version == 2);
 static_assert(wf::enhanced_records_id == 20 && wf::enhanced_evaluation_id == 21 &&
               aw::enhanced_records_id == 11 && aw::enhanced_evaluation_id == 12 &&
@@ -57,17 +57,18 @@ void require(bool value, const std::string &why) {
 void area_disabled_wire(id<MTLDevice> device, id<MTLLibrary> library, id<MTLCommandQueue> queue) {
     std::string why;
     auto contract_pipeline =
-        metal::load_pipeline(device, library, @"rypath_area_contract_v23", why);
+        metal::load_pipeline(device, library, @"rypath_area_contract_v24", why);
     require(contract_pipeline != nil, why);
     require([library newFunctionWithName:@"rypath_area_contract"] == nil &&
                 [library newFunctionWithName:@"rypath_area_contract_v19"] == nil &&
                 [library newFunctionWithName:@"rypath_area_contract_v20"] == nil &&
                 [library newFunctionWithName:@"rypath_area_contract_v21"] == nil &&
-                [library newFunctionWithName:@"rypath_area_contract_v22"] == nil,
-            "Unversioned and stale Area contracts must be absent before reading v23");
+                [library newFunctionWithName:@"rypath_area_contract_v22"] == nil &&
+                [library newFunctionWithName:@"rypath_area_contract_v23"] == nil,
+            "Unversioned and stale Area contracts must be absent before reading v24");
     auto contract_buffer = [device newBufferWithLength:sizeof(aw::Contract)
                                                options:MTLResourceStorageModeShared];
-    require(contract_buffer != nil, "Area v22 contract allocation");
+    require(contract_buffer != nil, "Area v24 contract allocation");
     std::memset(contract_buffer.contents, 0, contract_buffer.length);
     auto command = [queue commandBuffer];
     auto encoder = [command computeCommandEncoder];
@@ -2925,9 +2926,9 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
         }
     }
     auto contract_pipeline =
-        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v27", why);
+        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v28", why);
     require(contract_pipeline != nil,
-            "Wavefront v27 contract unavailable; rebuild the metallib: " + why);
+            "Wavefront v28 contract unavailable; rebuild the metallib: " + why);
     for (NSString *stale in @[
              @"rypath_wavefront_contract_v11", @"rypath_wavefront_contract_v12",
              @"rypath_wavefront_contract_v13", @"rypath_wavefront_contract_v14",
@@ -2936,10 +2937,11 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
              @"rypath_wavefront_contract_v19", @"rypath_wavefront_contract_v20",
              @"rypath_wavefront_contract_v21", @"rypath_wavefront_contract_v22",
              @"rypath_wavefront_contract_v23", @"rypath_wavefront_contract_v24",
-             @"rypath_wavefront_contract_v25", @"rypath_wavefront_contract_v26"
+             @"rypath_wavefront_contract_v25", @"rypath_wavefront_contract_v26",
+             @"rypath_wavefront_contract_v27"
          ])
         require([library newFunctionWithName:stale] == nil,
-                "Stale Wavefront stage entry must not advertise the v27 ABI");
+                "Stale Wavefront stage entry must not advertise the v28 ABI");
     auto contract_buffer = [device newBufferWithLength:sizeof(wf::Contract)
                                                options:MTLResourceStorageModeShared];
     require(contract_buffer != nil, "History contract allocation");

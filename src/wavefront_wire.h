@@ -6,7 +6,7 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 27,
+    contract = 28,
     default_capacity = 65536,
     packet_layout_constant = 23,
     packet_events_constant = 24,
@@ -16,7 +16,8 @@ enum : Word {
     leaf_texture_graphs_constant = 34,
     direct_split_constant = 35,
     selective_reuse_constant = 37,
-    direct_continuation_constant = 36
+    direct_continuation_constant = 36,
+    selective_pt_bundle_constant = 38
 };
 enum Failure : Word {
     invalid_config = 1u,
@@ -121,3 +122,8 @@ static_assert(rypath::wavefront_wire::donors_id == 24 &&
 static_assert(__builtin_offsetof(rypath::wavefront_wire::Counters, queued_slots_lo) == 56 &&
                   __builtin_offsetof(rypath::wavefront_wire::Counters, queued_slots_hi) == 60,
               "Wavefront v23 queued-slot diagnostic ABI");
+
+static_assert(__builtin_offsetof(rypath::wavefront_wire::Config, direct_split) == 64 &&
+                  __builtin_offsetof(rypath::wavefront_wire::Config, selective_reuse) == 68 &&
+                  __builtin_offsetof(rypath::wavefront_wire::Config, compact_direct_residual) == 76,
+              "Wavefront v28 preserves combined direct and selective fields");

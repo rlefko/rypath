@@ -813,6 +813,12 @@ class ViewerState {
                                                                                    : "paired")
                  : "not-applicable"},
             {"rypath.area.selective_reuse", rypath_selective::name(info.source.selective_reuse)},
+            {"rypath.area.selective_execution",
+             info.source.compact_selective ? "compact" : "mixed"},
+            {"rypath.area.selective_layout",
+             rypath_selective::layout_name(info.source.selective_tile_size)},
+            {"rypath.area.selective_pt_paths", std::to_string(info.source.selective_pt_paths)},
+            {"rypath.area.selective_area_paths", std::to_string(info.source.selective_area_paths)},
             {"rypath.area.selective_area_pixels",
              std::to_string(info.source.selective_area_pixels)},
             {"rypath.area.selective_pair_pixels",

@@ -239,6 +239,8 @@ struct FrameConfig {
     // Fresh extraction ends before temporal/spatial reuse and publishes no history.
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    bool compact_selective = false;
+    std::uint32_t selective_tile_size = 1;
     // Choose how to evaluate the four pairwise spatial MIS terms.
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     FrameAreaDuplication area_duplication = FrameAreaDuplication::off;
@@ -328,7 +330,10 @@ struct FrameInfo {
     bool stochastic_spatial_pairs = false;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    bool compact_selective = false;
+    std::uint32_t selective_tile_size = 1;
     std::uint32_t selective_area_pixels = 0, selective_pair_pixels = 0;
+    std::uint32_t selective_pt_paths = 0, selective_area_paths = 0;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     std::uint32_t stochastic_forward_atlas = 0, stochastic_canonical_atlas = 0;
     bool enhanced_temporal_reprojection_requested = false;

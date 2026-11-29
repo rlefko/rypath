@@ -47,6 +47,13 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
                       duplication != FrameAreaDuplication::initial_seed)) ||
         (!area && duplication != FrameAreaDuplication::off) || f.duplication.mode != duplication)
         return fail("Qualification history cap policy/duplication identity mismatch");
+    if (!rypath_selective::valid_tile(c.selective_tile_size) ||
+        f.selective_tile_size != c.selective_tile_size ||
+        f.compact_selective != c.compact_selective ||
+        (c.compact_selective &&
+         (std::uint64_t(f.selective_pt_paths) + f.selective_area_paths != n ||
+          f.selective_area_paths != f.selective_area_pixels)))
+        return fail("Qualification selective fresh route accounting mismatch");
     if (!rypath_selective::valid(c.selective_reuse) || f.selective_reuse != c.selective_reuse ||
         f.selective_area_pixels > n || f.selective_pair_pixels > f.selective_area_pixels ||
         (f.selective_pair_pixels & 1u))

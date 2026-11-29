@@ -329,15 +329,17 @@ void packet_step_invocation_cases() {
             }
     }
 }
-void selective_reuse_cases(bool direct, bool compact = false) {
+void selective_reuse_cases(bool direct = false, bool direct_compact = false, bool compact = false,
+                           unsigned tile = 1) {
     auto scene = diffuse(true);
     scene.spectral_transport = SpectralTransport::hero;
     scene.hero_wavelengths = HeroWavelengthSampling::visible;
     auto pt = configuration(FrameExecution::wavefront);
-    pt.width = 16;
+    pt.width = tile == 64 ? 512 : 16;
     pt.height = 8;
-    pt.capacity = 7;
-    pt.quantum = 1;
+    pt.capacity = tile == 64 ? 127 : 7;
+    pt.quantum = tile == 64 ? 4 : 1;
+    const unsigned pixels = pt.width * pt.height;
     auto baseline = build_frame_session(scene, pt);
     require(baseline.session != nullptr, baseline.diagnostic);
     auto reference_frame = submit(*baseline.session);
@@ -353,21 +355,40 @@ void selective_reuse_cases(bool direct, bool compact = false) {
         c.mutation_steps = 0;
         c.selective_reuse = policy;
         c.enhanced_direct_split = direct;
-        c.compact_direct_residual = compact;
+        c.compact_direct_residual = direct_compact;
         if (direct)
             c.enhanced_suffix_cache = false;
-        auto built = build_frame_session(scene, c);
-        require(built.session != nullptr, built.diagnostic);
+        c.compact_selective = compact;
+        c.selective_tile_size = tile;
+        std::unique_ptr<FrameSession> candidate, oracle;
+        if (compact) {
+            auto control = c;
+            control.compact_selective = false;
+            auto paired = FrameSessionTestAccess::build_shared_scene(scene, c, control);
+            require(paired.status == GeometryStatus::success, paired.diagnostic);
+            candidate = std::move(paired.sessions[0]);
+            oracle = std::move(paired.sessions[1]);
+        } else {
+            auto built = build_frame_session(scene, c);
+            require(built.session != nullptr, built.diagnostic);
+            candidate = std::move(built.session);
+        }
         for (unsigned frame_index = 0; frame_index < 4; ++frame_index) {
-            auto frame = submit(*built.session);
+            auto frame = submit(*candidate);
             const auto actual = capture(*frame, c, true);
             const auto info = frame->wait();
+            if (oracle) {
+                auto paired_frame = submit(*oracle);
+                compare(actual, capture(*paired_frame, c, true),
+                        "compact/mixed shared-AS raw oracle");
+            }
             unsigned active = 0;
-            for (unsigned pixel = 0; pixel < 128; ++pixel) {
+            for (unsigned pixel = 0; pixel < pixels; ++pixel) {
                 const auto m = policy == rypath_selective::Mode::guide
                                    ? rypath_selective::Mode::quarter
                                    : policy;
-                const bool enabled = rypath_selective::fixed(m, pixel % 16, pixel / 16);
+                const bool enabled =
+                    rypath_selective::fixed(m, pixel % pt.width, pixel / pt.width, tile);
                 active += enabled;
                 for (unsigned ch = 0; ch < 3; ++ch) {
                     require(std::isfinite(actual.raw_xyz[pixel][ch]), "selective finite output");
@@ -383,15 +404,19 @@ void selective_reuse_cases(bool direct, bool compact = false) {
                 }
             }
             require(info.enhanced_direct_split == direct &&
-                        info.compact_direct_residual == compact &&
+                        info.compact_direct_residual == direct_compact &&
                         info.direct_residual_paths == (direct ? active : 0u),
                     "Fresh residual belongs only to pixels in the direct reservoir domain");
+            require(info.compact_selective == compact &&
+                        (!compact || (info.selective_area_paths == active &&
+                                      info.selective_pt_paths == pixels - active)),
+                    "compact queue routes exactly one fresh path per pixel");
             require(info.selective_reuse == policy && info.selective_area_pixels == active,
                     "actual selective policy/density receipt");
             require(info.history_used == (frame_index != 0) &&
                         info.temporal_evaluation_cache_used == (frame_index != 0),
                     "selective static history/cache");
-            require(info.fresh_candidates == 128 && info.completed_samples == 128,
+            require(info.fresh_candidates == pixels && info.completed_samples == pixels,
                     "one fresh path and exactly one publication per pixel");
         }
         if (compact) {
@@ -421,7 +446,7 @@ void selective_reuse_cases(bool direct, bool compact = false) {
         auto changed = FrameCamera{.camera = scene.camera, .raster_camera = scene.raster_camera};
         changed.raster_camera->origin.x += policy == rypath_selective::Mode::guide ? 100.f : .1f;
         auto moved =
-            built.session->submit({.sample_index = sample_index, .epoch = 73, .camera = changed});
+            candidate->submit({.sample_index = sample_index, .epoch = 73, .camera = changed});
         require(moved.frame != nullptr, moved.diagnostic);
         auto mi = moved.frame->wait();
         require(mi.status == FrameStatus::complete && !mi.history_used &&
@@ -432,7 +457,7 @@ void selective_reuse_cases(bool direct, bool compact = false) {
                     "guide mask transition to sky removes every reused pixel");
         moved.frame.reset();
         auto reset =
-            built.session->submit({.sample_index = sample_index, .epoch = 74, .camera = changed});
+            candidate->submit({.sample_index = sample_index, .epoch = 74, .camera = changed});
         require(reset.frame != nullptr, reset.diagnostic);
         auto ri = reset.frame->wait();
         require(ri.status == FrameStatus::complete && !ri.history_used,
@@ -775,6 +800,18 @@ int main(int argc, char **argv) {
             return 77;
 #endif
         require(device.device.compute_ray_tracing, "Wavefront tests require compute ray tracing");
+        if (argc == 2 && (std::string_view(argv[1]) == "--selective-blocks" ||
+                          std::string_view(argv[1]) == "--selective-blocks-direct" ||
+                          std::string_view(argv[1]) == "--selective-blocks-direct-compact")) {
+            const auto mode = std::string_view(argv[1]);
+            selective_reuse_cases(mode != "--selective-blocks",
+                                  mode == "--selective-blocks-direct-compact", true, 64);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--selective-compact") {
+            selective_reuse_cases(false, false, true);
+            return 0;
+        }
         if (argc == 2 && (std::string_view(argv[1]) == "--selective-reuse" ||
                           std::string_view(argv[1]) == "--selective-direct-reuse" ||
                           std::string_view(argv[1]) == "--selective-direct-compact")) {

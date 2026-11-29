@@ -14,7 +14,7 @@ namespace rypath {
 namespace area_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 23,
+    contract = 24,
     spatial_candidates = 5,
     config_count = 13,
     mutation_config_begin = 7,
@@ -79,6 +79,7 @@ struct Config {
     Word spatial_mode, forward_atlas, canonical_atlas;
     Word enhanced_history_cap = 20;
     Word selective_reuse = 0;
+    Word selective_tile_size = 1;
     Word history_cap_policy = 0; // 0: exact integer fixed law; 1: IEEE float duplication law
     Word direct_split = 0;
 };
@@ -181,7 +182,7 @@ static_assert(__builtin_offsetof(History, confidence) == 60 &&
               "Area v10 structural confidence word offsets");
 static_assert(sizeof(FirstFailure) == 96 && sizeof(FirstFailure) <= 256,
               "Area first-failure record ABI");
-static_assert(sizeof(Config) == 132 && sizeof(History) == 88 && sizeof(Temporal) == 92 &&
+static_assert(sizeof(Config) == 136 && sizeof(History) == 88 && sizeof(Temporal) == 92 &&
                   sizeof(Accumulator) == 104 && sizeof(Contract) == 48 && sizeof(Counters) == 116,
               "Area replay host/shader ABI");
 } // namespace area_wire
@@ -195,5 +196,9 @@ static_assert(rypath::area_wire::paired_atlas_id == 15 && rypath::area_wire::pai
               "Area v16 immutable paired atlas arguments");
 
 static_assert(rypath::area_wire::previous_duplication_counts_id == 17 &&
-                  __builtin_offsetof(rypath::area_wire::Config, history_cap_policy) == 124,
-              "Area v21 duplication confidence policy and previous-map ABI");
+                  __builtin_offsetof(rypath::area_wire::Config, history_cap_policy) == 128,
+              "Area v24 selective layout and duplication confidence ABI");
+
+static_assert(__builtin_offsetof(rypath::area_wire::Config, selective_tile_size) == 124 &&
+                  __builtin_offsetof(rypath::area_wire::Config, direct_split) == 132,
+              "Area v24 layout and direct split fields remain distinct");

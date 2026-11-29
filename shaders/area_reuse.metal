@@ -127,7 +127,8 @@ inline bool area_config(constant AreaArguments &a, uint pixel) {
         (c.temporal_cache && !c.history_used) || c.temporal_reprojection > 1 ||
         (c.temporal_reprojection &&
          (c.contribution_mode != cw::enhanced || !c.history_used || c.temporal_cache)) ||
-        c.selective_reuse > 4 || c.spatial_mode > 2 ||
+        !rypath_selective::valid_tile(c.selective_tile_size) || c.selective_reuse > 4 ||
+        c.spatial_mode > 2 ||
         (c.spatial_mode &&
          (c.contribution_mode != cw::enhanced || c.stencil != aw::paired_gaussian16_stencil ||
           !rypath_stochastic_spatial::valid({c.forward_atlas, c.canonical_atlas}))) ||
@@ -885,7 +886,7 @@ inline bool area_add_output(constant AreaArguments &a, uint pixel, AreaNumber sc
     a.raw_xyz[pixel] = sum;
     return true;
 }
-kernel void rypath_area_contract_v23(device aw::Contract *out [[buffer(0)]]) {
+kernel void rypath_area_contract_v24(device aw::Contract *out [[buffer(0)]]) {
     *out = {aw::contract,
             sizeof(aw::Config),
             sizeof(aw::History),
@@ -918,7 +919,7 @@ inline bool area_selective_guide(constant AreaArguments &a, uint pixel) {
         return false;
     // Quarter coverage on finite geometry, plus primary silhouette/material/normal edges.
     if (rypath_selective::fixed(rypath_selective::Mode::quarter, pixel % a.config->width,
-                                pixel / a.config->width))
+                                pixel / a.config->width, a.config->selective_tile_size))
         return true;
     const uint x = pixel % a.config->width, y = pixel / a.config->width;
     const uint neighbors[4] = {x ? pixel - 1 : pixel, x + 1 < a.config->width ? pixel + 1 : pixel,
@@ -957,7 +958,8 @@ kernel void rypath_area_prepare(constant wire::Parameters &p [[buffer(0)]],
             a.config->selective_reuse == 4
                 ? uint(area_selective_guide(a, pixel))
                 : uint(rypath_selective::fixed(rypath_selective::Mode(a.config->selective_reuse),
-                                               pixel % a.config->width, pixel / a.config->width));
+                                               pixel % a.config->width, pixel / a.config->width,
+                                               a.config->selective_tile_size));
     if (a.config->phase == aw::fresh && a.config->selective_reuse) {
         const uint active = uint(a.selective_mask[pixel] != 0);
         const uint count = simd_sum(active), prefix = simd_prefix_exclusive_sum(active);

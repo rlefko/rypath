@@ -44,6 +44,18 @@ int main() {
                     need(!history_allowed(current, previous, false, true),
                          "camera/context transition resets selective history");
             }
+        for (auto m : {Mode::eighth, Mode::quarter, Mode::half_coverage}) {
+            need(!history_allowed(m, m, true, true, 1, 64), "layout transition resets history");
+            unsigned selected = 0;
+            for (unsigned y = 0; y < 540; ++y)
+                for (unsigned x = 0; x < 960; ++x)
+                    selected += fixed(m, x, y, 64);
+            need(selected == (m == Mode::eighth    ? 65024u
+                              : m == Mode::quarter ? 130048u
+                                                   : 260096u),
+                 "partial block coverage counted exactly");
+        }
+        need(!valid_tile(0) && !valid_tile(16) && valid_tile(64), "only declared layouts admitted");
         need(!valid(Mode(5)), "invalid policy");
         auto base = rypath::frame_benchmark::sampling_source_identity("physical", false, false);
         need(base == "physical", "default identity stable");
@@ -55,6 +67,11 @@ int main() {
         auto compact = rypath::frame_benchmark::sampling_source_identity("physical", false, false,
                                                                          "eighth", true, true);
         need(compact != direct && direct != base, "direct execution policies bound");
+        need(rypath::frame_benchmark::sampling_source_identity("physical", false, false, "eighth",
+                                                               false, false, 64) !=
+                 rypath::frame_benchmark::sampling_source_identity("physical", false, false,
+                                                                   "eighth", false, false, 1),
+             "layout binds sampling identity");
         std::cout << "selective routing controls passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

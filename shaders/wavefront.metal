@@ -14,6 +14,11 @@ constant uint rypath_wavefront_packet_events [[function_constant(wf::packet_even
 constant bool rypath_wavefront_contribution [[function_constant(wf::contribution_mode_constant)]];
 constant bool rypath_wavefront_enhanced [[function_constant(wf::enhanced_mode_constant)]];
 constant bool rypath_wavefront_selective [[function_constant(wf::selective_reuse_constant)]];
+constant bool rypath_selective_pt_bundle [[function_constant(wf::selective_pt_bundle_constant)]];
+inline bool wavefront_selective_pt_bundle() {
+    return is_function_constant_defined(rypath_selective_pt_bundle) ? rypath_selective_pt_bundle
+                                                                    : false;
+}
 inline bool wavefront_selective() {
     return is_function_constant_defined(rypath_wavefront_selective) ? rypath_wavefront_selective
                                                                     : false;
@@ -96,9 +101,10 @@ inline bool wavefront_config_valid(constant WavefrontArguments &a) {
            c.packet_events == wavefront_packet_events() &&
            c.contribution_replay <= rypath::contribution_wire::prefix_replay &&
            c.compact_enhanced_pairs <= 1 && c.mapped_evaluation <= 1 && c.selective_reuse <= 4 &&
-           c.selective_fresh <= 1 && (!c.selective_reuse || wavefront_enhanced()) &&
+           c.selective_fresh <= 1 && (!c.selective_reuse || wavefront_selective()) &&
            (!c.mapped_evaluation || wavefront_enhanced()) &&
-           (!c.compact_enhanced_pairs || wavefront_enhanced()) &&
+           (!c.compact_enhanced_pairs || wavefront_enhanced() ||
+            (wavefront_selective() && c.selective_fresh)) &&
            (!wavefront_enhanced() || wavefront_contribution()) &&
            c.contribution_mode == (wavefront_enhanced() ? 2u : uint(wavefront_contribution())) &&
            (wavefront_contribution()
@@ -273,7 +279,8 @@ inline void wavefront_store_packet(constant WavefrontArguments &a, uint slot,
         wavefront_store_packet_separated(a, slot, state);
 }
 inline bool wavefront_selective_pt(constant WavefrontArguments &a, uint pixel) {
-    return wavefront_selective() && a.config->selective_fresh && !a.selective_mask[pixel];
+    return wavefront_selective() && a.config->selective_fresh &&
+           (wavefront_selective_pt_bundle() || !a.selective_mask[pixel]);
 }
 inline bool wavefront_slot(constant WavefrontArguments &a, uint lane, thread uint &slot) {
     if (wavefront_failed(a))
@@ -512,7 +519,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v27(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v28(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),
@@ -579,6 +586,22 @@ kernel void rypath_wavefront_admit_all_pixels(constant wire::Parameters &p [[buf
     if (!wavefront_parameters(a, p) || !a.config->compact_enhanced_pairs ||
         pixel >= a.config->pixel_count)
         return;
+    if (wavefront_selective() && a.config->selective_fresh) {
+        const bool included = bool(a.selective_mask[pixel]) == wavefront_enhanced();
+        if (!included) {
+            wavefront_publish(a, pixel, float3(0), true);
+            atomic_fetch_add_explicit(&a.counters->null_completed, 1u, memory_order_relaxed);
+            return;
+        }
+        const uint position =
+            atomic_fetch_add_explicit(&a.counters->work_count, 1u, memory_order_relaxed);
+        if (position >= a.config->pixel_count) {
+            wavefront_fail(a, wf::queue_overflow);
+            return;
+        }
+        a.work_list[position] = pixel;
+        return;
+    }
     uint evaluation_pixel;
     if (!wavefront_evaluation_pixel(a, pixel, evaluation_pixel))
         return;
@@ -974,7 +997,10 @@ kernel void rypath_wavefront_prepare_refill(constant WavefrontArguments &a [[buf
     if (free > a.config->capacity || out > a.config->capacity || current > a.config->capacity ||
         free + out != current || next > a.config->pixel_count || completed > next ||
         out != next - completed || null_completed > completed ||
-        (!wavefront_enhanced() && null_completed != 0) ||
+        (!wavefront_enhanced() &&
+         !(wavefront_selective_pt_bundle() && wavefront_selective() && a.config->selective_fresh &&
+           a.config->compact_enhanced_pairs) &&
+         null_completed != 0) ||
         !wavefront_work_counters(a, next, completed, null_completed))
         wavefront_fail(a, wf::invalid_counters);
     if (wavefront_failed(a)) {
@@ -1059,7 +1085,10 @@ kernel void rypath_wavefront_advance(constant WavefrontArguments &a [[buffer(1)]
         completed > a.config->pixel_count || next > a.config->pixel_count ||
         (a.config->compact_enhanced_pairs && (completed > next || count != next - completed)) ||
         (count == 0 && completed != a.config->pixel_count) || null_completed > completed ||
-        (!wavefront_enhanced() && null_completed != 0) ||
+        (!wavefront_enhanced() &&
+         !(wavefront_selective_pt_bundle() && wavefront_selective() && a.config->selective_fresh &&
+           a.config->compact_enhanced_pairs) &&
+         null_completed != 0) ||
         !wavefront_work_counters(a, next, completed, null_completed))
         wavefront_fail(a, wf::invalid_counters);
     if (wavefront_failed(a))
