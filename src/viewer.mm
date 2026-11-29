@@ -812,6 +812,11 @@ class ViewerState {
                     : options.variance_policy == SpatialVariancePolicy::center     ? "center"
                                                                                    : "paired")
                  : "not-applicable"},
+            {"rypath.area.selective_reuse", rypath_selective::name(info.source.selective_reuse)},
+            {"rypath.area.selective_area_pixels",
+             std::to_string(info.source.selective_area_pixels)},
+            {"rypath.area.selective_pair_pixels",
+             std::to_string(info.source.selective_pair_pixels)},
             {"rypath.area.direct_split", info.source.enhanced_direct_split ? "true" : "false"},
             {"rypath.area.direct_split_law", info.source.enhanced_direct_split ? "1" : "0"},
             {"rypath.area.direct_residual_paths",

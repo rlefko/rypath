@@ -70,6 +70,8 @@ struct Options {
     bool enhanced_direct_split = false;
     bool compact_enhanced_pairs = false;
     rypath::FrameAreaReuse area_reuse = rypath::FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    std::uint32_t selective_area_pixels = 0, selective_pair_pixels = 0;
     rypath::FrameSpatialMode spatial_mode = rypath::FrameSpatialMode::all;
     bool enhanced_temporal_reprojection = false;
     rypath::FrameAreaDuplication area_duplication = rypath::FrameAreaDuplication::off;
@@ -189,6 +191,7 @@ const char *usage =
     "  [--area-temporal-cache on|off (exact memoization; default: on)]\n"
     "  [--area-direct-split on|off (experimental N0/E1 reuse plus fresh residual)]\n"
     "  [--area-suffix-cache on|off (Enhanced sequential suffix replay; default: on)]\n"
+    "  [--selective-reuse full|eighth|quarter|half|guide (experimental Area routing)]\n"
     "  [--area-reuse full|fresh (Enhanced fresh diagnostic; default: full)]\n"
     "  [--area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)]\n"
     "  [--area-pair-compaction on|off (experimental Enhanced null admission; default: off)]\n"
@@ -390,6 +393,19 @@ std::string parse(int argc, char **argv, Options &o) {
             if (value != "on" && value != "off")
                 return "area direct split must be on or off";
             o.enhanced_direct_split = value == "on";
+        } else if (key == "--selective-reuse") {
+            if (value == "full")
+                o.selective_reuse = rypath_selective::Mode::full;
+            else if (value == "eighth")
+                o.selective_reuse = rypath_selective::Mode::eighth;
+            else if (value == "quarter")
+                o.selective_reuse = rypath_selective::Mode::quarter;
+            else if (value == "half")
+                o.selective_reuse = rypath_selective::Mode::half_coverage;
+            else if (value == "guide")
+                o.selective_reuse = rypath_selective::Mode::guide;
+            else
+                return "selective reuse must be full, eighth, quarter, half, or guide";
         } else if (key == "--area-reuse") {
             if (value != "full" && value != "fresh")
                 return "area reuse must be full or fresh";
@@ -570,6 +586,17 @@ std::string parse(int argc, char **argv, Options &o) {
          o.history_cap_policy != rypath::FrameHistoryCapPolicy::fixed))
         return "direct split requires Enhanced prefix Area, zero mutations, "
                "suffix/motion/duplication off and fixed history cap";
+    if (o.selective_reuse != rypath_selective::Mode::full &&
+        (o.estimator != rypath::FrameEstimator::area_replay ||
+         o.execution != rypath::FrameExecution::wavefront ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.area_reuse != rypath::FrameAreaReuse::full || o.mutation_steps ||
+         o.spatial_mode != rypath::FrameSpatialMode::shared ||
+         o.area_stencil != rypath::FrameAreaStencil::paired_gaussian16 ||
+         o.compact_enhanced_pairs || o.enhanced_temporal_reprojection ||
+         o.area_duplication != rypath::FrameAreaDuplication::off ||
+         o.history_cap_policy != rypath::FrameHistoryCapPolicy::fixed))
+        return "selective reuse requires Enhanced full one-map paired Area and zero mutations";
     if (o.area_reuse == rypath::FrameAreaReuse::fresh &&
         (o.estimator != rypath::FrameEstimator::area_replay ||
          o.execution != rypath::FrameExecution::wavefront ||
@@ -917,6 +944,8 @@ struct Observation : rypath::FrameStatisticsSample {
     bool enhanced_pair_compaction = false;
     bool stochastic_spatial_pairs = false;
     rypath::FrameAreaReuse area_reuse = rypath::FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    std::uint32_t selective_area_pixels = 0, selective_pair_pixels = 0;
     rypath::FrameSpatialMode spatial_mode = rypath::FrameSpatialMode::all;
     std::uint32_t stochastic_forward_atlas = 0, stochastic_canonical_atlas = 0;
     bool enhanced_temporal_reprojection_requested = false;
@@ -1186,6 +1215,8 @@ struct Report {
             << quote(rypath::frame_mutation_policy_name(options.mutation_policy))
             << ",\"requested_area_reuse\":"
             << quote(rypath::frame_area_reuse_name(options.area_reuse))
+            << ",\"selective_reuse_requested\":"
+            << quote(rypath_selective::name(options.selective_reuse))
             << ",\"effective_area_reuse\":"
             << (area_path_domain_effective
                     ? quote(rypath::frame_area_reuse_name(options.area_reuse))
@@ -1565,6 +1596,9 @@ struct Report {
                 << ",\"area_direct_split\":" << (f.enhanced_direct_split ? "true" : "false")
                 << ",\"direct_residual_paths\":" << f.direct_residual_paths
                 << ",\"area_reuse\":" << quote(rypath::frame_area_reuse_name(f.area_reuse))
+                << ",\"selective_reuse\":" << quote(rypath_selective::name(f.selective_reuse))
+                << ",\"selective_area_pixels\":" << f.selective_area_pixels
+                << ",\"selective_pair_pixels\":" << f.selective_pair_pixels
                 << ",\"stochastic_spatial_pairs\":"
                 << (f.stochastic_spatial_pairs ? "true" : "false")
                 << ",\"stochastic_forward_atlas\":" << f.stochastic_forward_atlas
@@ -2062,6 +2096,7 @@ int run(const Options &options) {
         config.compact_enhanced_pairs = options.compact_enhanced_pairs;
         config.spatial_mode = options.spatial_mode;
         config.area_reuse = options.area_reuse;
+        config.selective_reuse = options.selective_reuse;
         config.enhanced_temporal_reprojection = options.enhanced_temporal_reprojection;
         config.area_duplication =
             options.history_cap_policy == rypath::FrameHistoryCapPolicy::duplication
@@ -2209,6 +2244,7 @@ int run(const Options &options) {
                         info.history_cap_policy == options.history_cap_policy &&
                         info.duplication.mode == config.area_duplication &&
                         info.area_reuse == options.area_reuse &&
+                        info.selective_reuse == options.selective_reuse &&
                         (options.area_reuse != rypath::FrameAreaReuse::fresh ||
                          (!info.history_used && info.history_generation == 0 &&
                           info.temporal_candidates == 0 && info.spatial_candidates == 0)) &&
@@ -2236,7 +2272,8 @@ int run(const Options &options) {
                             (options.execution == rypath::FrameExecution::wavefront &&
                              options.estimator == rypath::FrameEstimator::area_replay &&
                              options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                             options.enhanced_temporal_reprojection) &&
+                             (options.enhanced_temporal_reprojection ||
+                              options.selective_reuse == rypath_selective::Mode::guide)) &&
                         info.enhanced_history_cap ==
                             (options.area_path_domain == rypath::FrameAreaPathDomain::enhanced
                                  ? rypath::frame_temporal_reuse_cap(options.estimator,
@@ -2316,7 +2353,8 @@ int run(const Options &options) {
                     report.source_identity = rypath::frame_benchmark::sampling_source_identity(
                         report.physical_source_identity,
                         info.coating_proposal == rypath::FrameCoatingProposal::shared_diffuse,
-                        info.coherent_film_jitter);
+                        info.coherent_film_jitter, rypath_selective::name(info.selective_reuse),
+                        info.enhanced_direct_split);
                     observation.leaf_texture_graphs = info.leaf_texture_graphs;
                     if (report.effective_texture_graphs &&
                         *report.effective_texture_graphs != info.leaf_texture_graphs)
@@ -2342,6 +2380,9 @@ int run(const Options &options) {
                     observation.stochastic_spatial_pairs = info.stochastic_spatial_pairs;
                     observation.spatial_mode = info.spatial_mode;
                     observation.area_reuse = info.area_reuse;
+                    observation.selective_reuse = info.selective_reuse;
+                    observation.selective_area_pixels = info.selective_area_pixels;
+                    observation.selective_pair_pixels = info.selective_pair_pixels;
                     observation.stochastic_forward_atlas = info.stochastic_forward_atlas;
                     observation.stochastic_canonical_atlas = info.stochastic_canonical_atlas;
                     observation.duplication = info.duplication;

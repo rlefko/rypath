@@ -13,6 +13,11 @@ constant uint rypath_wavefront_packet_layout [[function_constant(wf::packet_layo
 constant uint rypath_wavefront_packet_events [[function_constant(wf::packet_events_constant)]];
 constant bool rypath_wavefront_contribution [[function_constant(wf::contribution_mode_constant)]];
 constant bool rypath_wavefront_enhanced [[function_constant(wf::enhanced_mode_constant)]];
+constant bool rypath_wavefront_selective [[function_constant(wf::selective_reuse_constant)]];
+inline bool wavefront_selective() {
+    return is_function_constant_defined(rypath_wavefront_selective) ? rypath_wavefront_selective
+                                                                    : false;
+}
 constant bool rypath_wavefront_queued_slots [[function_constant(wf::queued_slots_constant)]];
 inline bool wavefront_queued_slots() {
     return is_function_constant_defined(rypath_wavefront_queued_slots)
@@ -68,6 +73,8 @@ struct WavefrontArguments {
     device uint *work_list [[id(wf::work_list_id)]];
     device const rypath::enhanced_motion_wire::Donor *donors [[id(wf::donors_id)]];
     device wire::Point *direct_residual [[id(wf::direct_residual_id)]];
+    device const uint *selective_mask [[id(wf::selective_mask_id)]];
+    device wire::Point *independent_xyz [[id(wf::independent_xyz_id)]];
 };
 inline void wavefront_fail(constant WavefrontArguments &a, uint failure) {
     atomic_fetch_or_explicit(&a.counters->failure, failure, memory_order_relaxed);
@@ -87,7 +94,8 @@ inline bool wavefront_config_valid(constant WavefrontArguments &a) {
            c.packet_layout == wavefront_packet_layout() &&
            c.packet_events == wavefront_packet_events() &&
            c.contribution_replay <= rypath::contribution_wire::prefix_replay &&
-           c.compact_enhanced_pairs <= 1 && c.mapped_evaluation <= 1 &&
+           c.compact_enhanced_pairs <= 1 && c.mapped_evaluation <= 1 && c.selective_reuse <= 4 &&
+           c.selective_fresh <= 1 && (!c.selective_reuse || wavefront_enhanced()) &&
            (!c.mapped_evaluation || wavefront_enhanced()) &&
            (!c.compact_enhanced_pairs || wavefront_enhanced()) &&
            (!wavefront_enhanced() || wavefront_contribution()) &&
@@ -262,6 +270,9 @@ inline void wavefront_store_packet(constant WavefrontArguments &a, uint slot,
         wavefront_packet(a, slot) = state;
     else
         wavefront_store_packet_separated(a, slot, state);
+}
+inline bool wavefront_selective_pt(constant WavefrontArguments &a, uint pixel) {
+    return wavefront_selective() && a.config->selective_fresh && !a.selective_mask[pixel];
 }
 inline bool wavefront_slot(constant WavefrontArguments &a, uint lane, thread uint &slot) {
     if (wavefront_failed(a))
@@ -463,10 +474,10 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
     }
     if (a.config->packet) {
         ulong index = 0;
-        wire::Sample sample = a.config->replay_enabled
-                                  ? begin_replay_sample(p, tables, evaluation_pixel, replay)
-                                  : begin_sample(p, tables, pixel, index);
-        if (!a.config->replay_enabled) {
+        const bool use_replay = a.config->replay_enabled && !wavefront_selective_pt(a, pixel);
+        wire::Sample sample = use_replay ? begin_replay_sample(p, tables, evaluation_pixel, replay)
+                                         : begin_sample(p, tables, pixel, index);
+        if (!use_replay) {
             const auto lens = draw_words(p, tables, sample, index, 1);
             sample.lens_words[0] = lens.x;
             sample.lens_words[1] = lens.y;

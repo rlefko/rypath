@@ -41,6 +41,7 @@ const char *usage() {
            "  --area-temporal-reprojection off|dual  Enhanced motion donor selection (default: "
            "off)\n"
            "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
+           "  --selective-reuse full|eighth|quarter|half|guide  select the Enhanced pixel domain\n"
            "  --area-direct-split off|on  reuse first-surface direct light with a fresh residual\n"
            "  --area-history-cap N  Enhanced temporal confidence ceiling, 1 through 20\n"
            "  --area-history-cap-policy fixed|duplication (default: fixed; duplication is biased)\n"
@@ -83,6 +84,7 @@ FrameConfig frame_configuration(const Options &o) {
     c.enhanced_temporal_reprojection = o.enhanced_temporal_reprojection;
     c.spatial_mode = o.spatial_mode;
     c.enhanced_direct_split = o.enhanced_direct_split;
+    c.selective_reuse = o.selective_reuse;
     if (o.enhanced_direct_split)
         c.enhanced_suffix_cache = false;
     c.enhanced_history_cap = o.enhanced_history_cap;
@@ -190,6 +192,19 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 o.mutation_policy = FrameMutationPolicy::spectral_refresh;
             else
                 return "area mutation policy must be auto, legacy, or spectral-refresh";
+        } else if (key == "--selective-reuse") {
+            bool matched = false;
+            for (const auto candidate :
+                 {rypath_selective::Mode::full, rypath_selective::Mode::eighth,
+                  rypath_selective::Mode::quarter, rypath_selective::Mode::half_coverage,
+                  rypath_selective::Mode::guide})
+                if (value == rypath_selective::name(candidate)) {
+                    o.selective_reuse = candidate;
+                    matched = true;
+                    break;
+                }
+            if (!matched)
+                return "selective reuse must be full, eighth, quarter, half, or guide";
         } else if (key == "--area-direct-split") {
             if (value != "off" && value != "on")
                 return "area direct split must be off or on";
@@ -298,6 +313,14 @@ std::string parse_options(int argc, char **argv, Options &o) {
     if (o.enhanced_temporal_reprojection && (o.estimator != FrameEstimator::area_replay ||
                                              o.area_path_domain != FrameAreaPathDomain::enhanced))
         return "dual temporal reprojection requires Enhanced Area replay";
+    if (o.selective_reuse != rypath_selective::Mode::full &&
+        (o.estimator != FrameEstimator::area_replay ||
+         o.area_path_domain != FrameAreaPathDomain::enhanced ||
+         o.spatial_mode != FrameSpatialMode::shared ||
+         o.area_stencil != FrameAreaStencil::paired_gaussian16 || o.mutation_steps ||
+         o.enhanced_temporal_reprojection || o.history_cap_policy != FrameHistoryCapPolicy::fixed))
+        return "selective reuse requires Enhanced paired shared Area, a fixed cap and zero "
+               "mutations";
     if (o.enhanced_direct_split &&
         (o.estimator != FrameEstimator::area_replay ||
          o.area_path_domain != FrameAreaPathDomain::enhanced ||

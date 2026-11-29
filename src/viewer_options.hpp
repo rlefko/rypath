@@ -25,6 +25,7 @@ struct Options {
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     bool enhanced_temporal_reprojection = false;
     bool enhanced_direct_split = false;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     std::uint32_t enhanced_history_cap = FrameConfig{}.enhanced_history_cap;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;

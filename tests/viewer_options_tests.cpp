@@ -140,6 +140,15 @@ void enhanced_configuration() {
          "--area-contribution-replay", "prefix", "--mutations", "0", "--area-direct-split", "on"}));
     require(direct.enhanced_direct_split && !direct.enhanced_suffix_cache,
             "Viewer uses the direct domain and its bounded replay contract");
+    const auto selective_direct = viewer::frame_configuration(
+        accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                  "enhanced", "--area-contribution-replay", "prefix", "--area-stencil",
+                  "paired-gaussian16", "--area-spatial-mode", "stochastic-shared", "--mutations",
+                  "0", "--selective-reuse", "eighth", "--area-direct-split", "on"}));
+    require(selective_direct.enhanced_direct_split &&
+                selective_direct.selective_reuse == rypath_selective::Mode::eighth,
+            "Viewer combines direct and selective domains");
+    rejected({"--demo", "--selective-reuse", "guide"}, "Guide selection needs Enhanced");
     rejected({"--demo", "--area-direct-split", "on"}, "Direct split needs Enhanced prefix");
     rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
               "enhanced", "--area-contribution-replay", "prefix", "--area-direct-split", "on"},

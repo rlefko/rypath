@@ -7,7 +7,9 @@ namespace rypath::frame_benchmark {
 // Bind executed sampling policies while retaining the physical scene/camera
 // identity and every historical default/shared-coating-only identity.
 inline std::string sampling_source_identity(std::string physical, bool shared_coating,
-                                            bool coherent_film) {
+                                            bool coherent_film,
+                                            const char *selective_reuse = "full",
+                                            bool direct_split = false) {
     const auto bind = [&](const char *policy) {
         const auto binding = physical + policy;
         physical = digest_hex(sha256(
@@ -17,6 +19,10 @@ inline std::string sampling_source_identity(std::string physical, bool shared_co
         bind("|frame-coating:shared-diffuse-v1");
     if (coherent_film)
         bind("|frame-film:coherent-box-v1");
+    if (std::string(selective_reuse) != "full")
+        bind((std::string("|frame-selective-v1:") + selective_reuse).c_str());
+    if (direct_split)
+        bind("|frame-first-surface-direct-v1");
     return physical;
 }
 } // namespace rypath::frame_benchmark

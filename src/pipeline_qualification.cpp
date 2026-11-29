@@ -2,6 +2,7 @@
 #include "area_evaluation_context.hpp"
 #include "area_wire.h"
 #include "frame_qualification_identity.hpp"
+#include "frame_sampling_identity.hpp"
 #include "frame_session.hpp"
 #include "image_output.hpp"
 #include "pbrt_render.hpp"
@@ -121,6 +122,7 @@ struct Options {
     ComparisonMode comparison_mode = ComparisonMode::off;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
     std::vector<int> arms{-1, 0, 1, 2, 4};
     SpectralTransportSelection spectral_transport = SpectralTransportSelection::automatic;
     fs::path scene, output_dir;
@@ -200,6 +202,7 @@ const char *usage =
     "  --area-mutation-policy auto|legacy|spectral-refresh --area-stencil "
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
     "  [--area-path-domain summed|contribution|enhanced] [--area-contribution-replay full|prefix]\n"
+    "  [--selective-reuse full|eighth|quarter|half|guide (Area arm only)]\n"
     "  [--area-reuse full|fresh (fresh requires --mutation-arms 0)]\n"
     "  [--area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)]\n"
     "  [--area-direct-split off|on (reuse first-surface direct lighting)]\n"
@@ -262,6 +265,19 @@ Options parse(int argc, char **argv) {
             const auto policy = parse_frame_history_cap_policy(value);
             require(policy.has_value(), "Area history cap policy must be fixed or duplication");
             o.history_cap_policy = policy.value_or(FrameHistoryCapPolicy::fixed);
+        } else if (key == "--selective-reuse") {
+            if (value == "full")
+                o.selective_reuse = rypath_selective::Mode::full;
+            else if (value == "eighth")
+                o.selective_reuse = rypath_selective::Mode::eighth;
+            else if (value == "quarter")
+                o.selective_reuse = rypath_selective::Mode::quarter;
+            else if (value == "half")
+                o.selective_reuse = rypath_selective::Mode::half_coverage;
+            else if (value == "guide")
+                o.selective_reuse = rypath_selective::Mode::guide;
+            else
+                throw std::runtime_error("Invalid selective reuse policy");
         } else if (key == "--area-reuse") {
             require(value == "full" || value == "fresh", "Area reuse must be full or fresh");
             o.area_reuse = value == "fresh" ? FrameAreaReuse::fresh : FrameAreaReuse::full;
@@ -396,6 +412,13 @@ Options parse(int argc, char **argv) {
             "Direct split requires Enhanced prefix replay, zero mutations, fixed history and "
             "suffix cache and reprojection disabled");
     require(!o.scene.empty() && !o.output_dir.empty(), "--scene and --output-dir are required");
+    require(o.selective_reuse == rypath_selective::Mode::full ||
+                (o.area_path_domain == FrameAreaPathDomain::enhanced &&
+                 o.area_reuse == FrameAreaReuse::full && o.arms == std::vector<int>{-1, 0} &&
+                 o.spatial_mode == FrameSpatialMode::shared &&
+                 o.area_stencil == FrameAreaStencil::paired_gaussian16 && !o.compact_pairs &&
+                 !o.temporal_reprojection && o.history_cap_policy == FrameHistoryCapPolicy::fixed),
+            "selective reuse requires Enhanced full one-map paired Area and --mutation-arms 0");
     require(o.area_reuse != FrameAreaReuse::fresh ||
                 (o.area_path_domain == FrameAreaPathDomain::enhanced &&
                  o.arms == std::vector<int>{-1, 0} && o.spatial_mode == FrameSpatialMode::all &&
@@ -1226,6 +1249,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
         config.compact_enhanced_pairs = o.compact_pairs;
         config.spatial_mode = o.spatial_mode;
         config.area_reuse = o.area_reuse;
+        config.selective_reuse = o.selective_reuse;
         config.enhanced_temporal_reprojection = o.temporal_reprojection;
     }
     aggregate.history_cap_policy = config.history_cap_policy;
@@ -1379,7 +1403,17 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                  << ",\"enhanced_pair_compaction\":"
                  << (raw_info->enhanced_pair_compaction ? "true" : "false")
                  << ",\"requested_area_reuse\":" << quote(frame_area_reuse_name(o.area_reuse))
+                 << ",\"requested_selective_reuse\":"
+                 << quote(rypath_selective::name(o.selective_reuse))
                  << ",\"area_reuse\":" << quote(frame_area_reuse_name(raw_info->area_reuse))
+                 << ",\"selective_reuse\":"
+                 << quote(rypath_selective::name(raw_info->selective_reuse))
+                 << ",\"selective_area_pixels\":" << raw_info->selective_area_pixels
+                 << ",\"selective_pair_pixels\":" << raw_info->selective_pair_pixels
+                 << ",\"sampling_source_identity\":"
+                 << quote(frame_benchmark::sampling_source_identity(
+                        source_id, false, false, rypath_selective::name(raw_info->selective_reuse),
+                        raw_info->enhanced_direct_split))
                  << ",\"requested_area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(o.spatial_mode)) << ",\"area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(raw_info->spatial_mode))
@@ -1558,6 +1592,12 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                                             frame_area_reuse_name(raw_info->area_reuse));
                     attributes.emplace_back("rypath.area.requested_spatial_mode",
                                             frame_spatial_mode_name(o.spatial_mode));
+                    attributes.emplace_back("rypath.area.selective_reuse",
+                                            rypath_selective::name(raw_info->selective_reuse));
+                    attributes.emplace_back("rypath.area.selective_area_pixels",
+                                            std::to_string(raw_info->selective_area_pixels));
+                    attributes.emplace_back("rypath.area.selective_pair_pixels",
+                                            std::to_string(raw_info->selective_pair_pixels));
                     attributes.emplace_back("rypath.area.spatial_mode",
                                             frame_spatial_mode_name(raw_info->spatial_mode));
                     attributes.emplace_back("rypath.area.stochastic_forward_atlas",
@@ -1705,6 +1745,7 @@ std::string settings_json(const Options &o) {
         << ",\"requested_area_temporal_reprojection\":"
         << quote(o.temporal_reprojection ? "dual" : "off")
         << ",\"requested_area_reuse\":" << quote(frame_area_reuse_name(o.area_reuse))
+        << ",\"requested_selective_reuse\":" << quote(rypath_selective::name(o.selective_reuse))
         << ",\"requested_area_spatial_mode\":" << quote(frame_spatial_mode_name(o.spatial_mode))
         << ",\"requested_area_stencil\":" << quote(frame_area_stencil_name(o.area_stencil))
         << ",\"requested_area_mutation_policy\":"
