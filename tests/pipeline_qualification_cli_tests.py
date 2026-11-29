@@ -290,6 +290,8 @@ def qualification_checks(executable):
             base + ["--area-pair-compaction", "invalid"],
             base + ["--area-temporal-reprojection", "dual"],
             base + ["--area-temporal-reprojection", "invalid"],
+            base + ["--progressive-raw-metrics", "maybe"],
+            base + ["--progressive-raw-metrics", "on", "--motion-offset", "0.1"],
             base + ["--metric-region", "roof,0,0,321,10"],
             base + ["--metric-region", "roof,0,0,10,0"],
             base + ["--metric-region", "roof,0,0,10,9", "--metric-region", "roof,0,0,2,2"],

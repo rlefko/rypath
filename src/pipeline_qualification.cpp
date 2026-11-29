@@ -117,6 +117,7 @@ struct Options {
          temporal_reprojection = false;
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
+    bool progressive_raw_metrics = false;
     ComparisonMode comparison_mode = ComparisonMode::off;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
@@ -212,6 +213,7 @@ const char *usage =
     "initial-seed)]\n"
     "  [--compare-reconstruction on|off|horizons (same-frame signed filters and native MetalFX)]\n"
     "  [--area-output selected|conditional-mean (Area arms only; default: conditional-mean)]\n"
+    "  [--progressive-raw-metrics on|off (static camera, signed linear running mean)]\n"
     "  [--metric-region NAME,X0,Y0,X1,Y1 (repeatable, exclusive upper coordinates)]\n"
     "  [--first-evaluation-seed-index N (default: 0)]\n"
     "  [--motion-references anchors|every-pose (default: anchors)]\n"
@@ -247,6 +249,9 @@ Options parse(int argc, char **argv) {
                     "Contribution replay must be full or prefix");
             o.contribution_replay =
                 value == "full" ? FrameContributionReplay::full : FrameContributionReplay::prefix;
+        } else if (key == "--progressive-raw-metrics") {
+            require(value == "on" || value == "off", "Progressive raw metrics must be on or off");
+            o.progressive_raw_metrics = value == "on";
         } else if (key == "--area-direct-split") {
             require(value == "off" || value == "on", "Area direct split must be off or on");
             o.direct_split = value == "on";
@@ -433,8 +438,12 @@ Options parse(int argc, char **argv) {
     // A conservative pose bound is checked before scene loading or GPU work.
     const std::uint64_t extra_poses =
         o.every_pose_references && o.motion_offset ? o.frames / 4 - 1 : 0;
+    require(!o.progressive_raw_metrics || !o.motion_offset,
+            "Progressive raw metrics require a static camera");
+    const auto extra_bytes = o.progressive_raw_metrics ? sizeof(RGB) : 0;
     const auto pixels = std::uint64_t(o.width) * o.height;
-    require(pixels * ((o.motion_offset ? 320u : 192u) + 72 * extra_poses) <= (1ull << 30),
+    require(pixels * (extra_bytes + (o.motion_offset ? 320u : 192u) + 72 * extra_poses) <=
+                (1ull << 30),
             "Qualification per-pose reference workspace exceeds 1 GiB");
     (void)additional_reference_export_bound(o); // Checked arithmetic before output reservation.
     // Bound this driver's simultaneously retained CPU means, variance, and captures.
@@ -1256,6 +1265,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
         if (filter.config.mode == ReconstructionMode::temporal)
             filter.config.spatial_variance_policy = o.variance_policy;
     const auto pixels = std::uint64_t(o.width) * o.height;
+    Image progressive(o.progressive_raw_metrics ? pixels : 0);
     const unsigned excluded = o.frames > 4 ? 4 : 0;
     for (std::uint32_t sample = 0; sample < o.frames; ++sample) {
         const auto start = Clock::now();
@@ -1467,6 +1477,16 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
             else
                 line << "null";
             const Image *truth = truth_reference ? &truth_reference->mean : nullptr;
+            if (o.progressive_raw_metrics) {
+                require(truth, "Missing static progressive reference");
+                for (std::size_t i = 0; i < progressive.size(); ++i)
+                    for (unsigned c = 0; c < 3; ++c)
+                        progressive[i][c] +=
+                            (raw_image[i][c] - progressive[i][c]) / (double(sample) + 1);
+                line << ",\"progressive_raw_physical\":";
+                metric_json(line, metric(progressive, *truth));
+                write_regions(line, o, "progressive_raw_regions", progressive, truth);
+            }
             write_regions(line, o, "raw_regions", raw_image, truth);
             write_regions(line, o, "reconstructed_regions", denoised, truth);
             if (o.comparison_mode != ComparisonMode::off) {
@@ -1678,6 +1698,7 @@ std::string settings_json(const Options &o) {
         << quote(frame_area_path_domain_name(o.area_path_domain))
         << ",\"requested_area_contribution_replay\":"
         << quote(frame_contribution_replay_name(o.contribution_replay))
+        << ",\"progressive_raw_metrics\":" << (o.progressive_raw_metrics ? "true" : "false")
         << ",\"requested_area_direct_split\":" << (o.direct_split ? "true" : "false")
         << ",\"requested_area_suffix_cache\":" << (o.suffix_cache ? "true" : "false")
         << ",\"requested_area_pair_compaction\":" << (o.compact_pairs ? "true" : "false")
