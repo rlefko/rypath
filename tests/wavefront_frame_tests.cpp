@@ -326,6 +326,86 @@ void packet_step_invocation_cases() {
             }
     }
 }
+void selective_reuse_cases() {
+    auto scene = diffuse(true);
+    scene.spectral_transport = SpectralTransport::hero;
+    scene.hero_wavelengths = HeroWavelengthSampling::visible;
+    auto pt = configuration(FrameExecution::wavefront);
+    pt.width = 16;
+    pt.height = 8;
+    pt.capacity = 7;
+    pt.quantum = 1;
+    auto baseline = build_frame_session(scene, pt);
+    require(baseline.session != nullptr, baseline.diagnostic);
+    auto reference_frame = submit(*baseline.session);
+    const auto reference = capture(*reference_frame, pt, true);
+    for (auto policy : {rypath_selective::Mode::eighth, rypath_selective::Mode::quarter,
+                        rypath_selective::Mode::half_coverage, rypath_selective::Mode::guide}) {
+        auto c = pt;
+        c.estimator = FrameEstimator::area_replay;
+        c.area_path_domain = FrameAreaPathDomain::enhanced;
+        c.contribution_replay = FrameContributionReplay::prefix;
+        c.area_stencil = FrameAreaStencil::paired_gaussian16;
+        c.spatial_mode = FrameSpatialMode::shared;
+        c.mutation_steps = 0;
+        c.selective_reuse = policy;
+        auto built = build_frame_session(scene, c);
+        require(built.session != nullptr, built.diagnostic);
+        for (unsigned frame_index = 0; frame_index < 4; ++frame_index) {
+            auto frame = submit(*built.session);
+            const auto actual = capture(*frame, c, true);
+            const auto info = frame->wait();
+            unsigned active = 0;
+            for (unsigned pixel = 0; pixel < 128; ++pixel) {
+                const auto m = policy == rypath_selective::Mode::guide
+                                   ? rypath_selective::Mode::quarter
+                                   : policy;
+                const bool enabled = rypath_selective::fixed(m, pixel % 16, pixel / 16);
+                active += enabled;
+                for (unsigned ch = 0; ch < 3; ++ch) {
+                    require(std::isfinite(actual.raw_xyz[pixel][ch]), "selective finite output");
+                    if (!enabled) {
+                        const double a = actual.raw_xyz[pixel][ch],
+                                     b = reference.raw_xyz[pixel][ch];
+                        require(std::abs(a - b) <= 3e-6 + 3e-5 * std::abs(b),
+                                "inactive route equals paired PT path sum: pixel=" +
+                                    std::to_string(pixel) + " channel=" + std::to_string(ch) +
+                                    " actual=" + std::to_string(a) +
+                                    " expected=" + std::to_string(b));
+                    }
+                }
+            }
+            require(info.selective_reuse == policy && info.selective_area_pixels == active,
+                    "actual selective policy/density receipt");
+            require(info.history_used == (frame_index != 0) &&
+                        info.temporal_evaluation_cache_used == (frame_index != 0),
+                    "selective static history/cache");
+            require(info.fresh_candidates == 128 && info.completed_samples == 128,
+                    "one fresh path and exactly one publication per pixel");
+        }
+        auto changed = FrameCamera{.camera = scene.camera, .raster_camera = scene.raster_camera};
+        changed.raster_camera->origin.x += policy == rypath_selective::Mode::guide ? 100.f : .1f;
+        auto moved =
+            built.session->submit({.sample_index = sample_index, .epoch = 73, .camera = changed});
+        require(moved.frame != nullptr, moved.diagnostic);
+        auto mi = moved.frame->wait();
+        require(mi.status == FrameStatus::complete && !mi.history_used &&
+                    !mi.temporal_evaluation_cache_used,
+                "changed camera resets selective history");
+        if (policy == rypath_selective::Mode::guide)
+            require(mi.selective_area_pixels == 0 && mi.selective_pair_pixels == 0,
+                    "guide mask transition to sky removes every reused pixel");
+        moved.frame.reset();
+        auto reset =
+            built.session->submit({.sample_index = sample_index, .epoch = 74, .camera = changed});
+        require(reset.frame != nullptr, reset.diagnostic);
+        auto ri = reset.frame->wait();
+        require(ri.status == FrameStatus::complete && !ri.history_used,
+                "epoch resets selective history");
+        std::cout << "selective policy " << rypath_selective::name(policy) << " passed"
+                  << std::endl;
+    }
+}
 void packet_history_cases() {
     for (const bool invisible : {false, true}) {
         const std::string name = invisible ? "Packet invisible history" : "Packet null history";
@@ -644,7 +724,9 @@ void invalid_and_async_failure() {
 }
 #endif
 } // namespace
-int main() {
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     try {
 #if RYPATH_TEST_WAVEFRONT_METAL
         const auto device = query_metal_device();
@@ -658,6 +740,10 @@ int main() {
             return 77;
 #endif
         require(device.device.compute_ray_tracing, "Wavefront tests require compute ray tracing");
+        if (argc == 2 && std::string_view(argv[1]) == "--selective-reuse") {
+            selective_reuse_cases();
+            return 0;
+        }
         scheduling_case(diffuse(false), "Scalar diffuse");
         scheduling_case(diffuse(true), "Packet diffuse");
         packet_history_cases();

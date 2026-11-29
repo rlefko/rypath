@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "frame_sampling_identity.hpp"
+#include "selective_reuse_shared.h"
+#include <iostream>
+#include <stdexcept>
+using namespace rypath_selective;
+void need(bool b, const char *s) {
+    if (!b)
+        throw std::runtime_error(s);
+}
+int main() {
+    try {
+        for (auto m : {Mode::eighth, Mode::quarter, Mode::half_coverage}) {
+            unsigned count = 0;
+            for (unsigned y = 0; y < 47; ++y)
+                for (unsigned x = 0; x < 960; ++x)
+                    count += fixed(m, x, y);
+            need(count == 960u * 47u /
+                              (m == Mode::eighth    ? 8u
+                               : m == Mode::quarter ? 4u
+                                                    : 2u),
+                 "balanced density");
+            for (unsigned x = 0; x < 960; ++x) {
+                const unsigned y = 17, partner = x ^ 31u;
+                const bool a = fixed(m, x, y), b = fixed(m, partner, y);
+                const unsigned f = edge(a, b) ? partner : x;
+                const unsigned r = edge(b, a) ? x : partner;
+                need(f == x || r == x, "admitted edge reciprocal");
+                need(edge(a, b) == edge(b, a), "symmetric domain restriction");
+            }
+        }
+        for (bool a : {false, true})
+            for (bool b : {false, true})
+                need(edge(a, b) == (a && b), "singleton closure");
+        for (auto current :
+             {Mode::full, Mode::eighth, Mode::quarter, Mode::half_coverage, Mode::guide})
+            for (auto previous :
+                 {Mode::full, Mode::eighth, Mode::quarter, Mode::half_coverage, Mode::guide}) {
+                need(!history_allowed(current, previous, true, false),
+                     "epoch transition resets history");
+                need(history_allowed(current, previous, true, true) == (current == previous),
+                     "mask policy transition resets history");
+                if (current != Mode::full)
+                    need(!history_allowed(current, previous, false, true),
+                         "camera/context transition resets selective history");
+            }
+        need(!valid(Mode(5)), "invalid policy");
+        auto base = rypath::frame_benchmark::sampling_source_identity("physical", false, false);
+        need(base == "physical", "default identity stable");
+        need(rypath::frame_benchmark::sampling_source_identity("physical", false, false,
+                                                               "eighth") != base,
+             "mask identity bound");
+        std::cout << "selective routing controls passed\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

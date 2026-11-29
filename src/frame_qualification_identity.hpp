@@ -47,10 +47,16 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
                       duplication != FrameAreaDuplication::initial_seed)) ||
         (!area && duplication != FrameAreaDuplication::off) || f.duplication.mode != duplication)
         return fail("Qualification history cap policy/duplication identity mismatch");
+    if (!rypath_selective::valid(c.selective_reuse) || f.selective_reuse != c.selective_reuse ||
+        f.selective_area_pixels > n || f.selective_pair_pixels > f.selective_area_pixels ||
+        (f.selective_pair_pixels & 1u))
+        return fail("Qualification selective routing/count mismatch");
     const bool suffix = enhanced && c.contribution_replay == FrameContributionReplay::prefix &&
                         c.enhanced_suffix_cache && c.area_reuse == FrameAreaReuse::full;
     const bool compact = enhanced && wavefront && c.compact_enhanced_pairs;
-    const bool motion = enhanced && wavefront && c.enhanced_temporal_reprojection;
+    const bool motion =
+        enhanced && wavefront &&
+        (c.enhanced_temporal_reprojection || c.selective_reuse == rypath_selective::Mode::guide);
     const bool paired = area && wavefront && c.area_stencil == FrameAreaStencil::paired_gaussian16;
     const auto selection = rypath_stochastic_spatial::draw(
         static_cast<std::uint32_t>(f.area_serial), static_cast<std::uint32_t>(f.area_serial >> 32),

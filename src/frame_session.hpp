@@ -3,6 +3,7 @@
 #include "frame_work_diagnostics.hpp"
 #include "gpu_diagnostics.hpp"
 #include "metal_render.hpp"
+#include "selective_reuse_shared.h"
 #include "shared_coating_contract.h"
 #include "stochastic_spatial_shared.h"
 #include <optional>
@@ -234,6 +235,7 @@ struct FrameConfig {
     bool compact_enhanced_pairs = false;
     // Fresh extraction ends before temporal/spatial reuse and publishes no history.
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
     // Choose how to evaluate the four pairwise spatial MIS terms.
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     FrameAreaDuplication area_duplication = FrameAreaDuplication::off;
@@ -322,6 +324,8 @@ struct FrameInfo {
     bool enhanced_pair_compaction = false;
     bool stochastic_spatial_pairs = false;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    std::uint32_t selective_area_pixels = 0, selective_pair_pixels = 0;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     std::uint32_t stochastic_forward_atlas = 0, stochastic_canonical_atlas = 0;
     bool enhanced_temporal_reprojection_requested = false;
