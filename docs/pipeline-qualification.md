@@ -251,6 +251,23 @@ blocks. Static references use `reference*.exr`; motion uses separate `start-` an
 FLOAT EXRs. Motion also captures the first and last B-hold frames. Source, sample,
 epoch, seed, estimator/mutations, dimensions and build metadata accompany captures.
 
+For a same-input history comparison, pass `--compare-reconstruction horizons`.
+The primary signed stream caps its effective sample count at 64. At a cap of H,
+the update weight settles at 1/H, so older samples can continue to contribute
+beyond H frames. Independent comparison streams use caps of 1, 8 and 16 and
+native MetalFX. Each signed stream uses five
+spatial iterations and the requested variance policy. All streams consume the
+same completed frame before transport advances. Comparison readback and scoring
+take place outside the primary timing interval.
+
+A repeatable option such as `--metric-region roof,500,90,540,125` records
+signed-linear luminance for that pixel rectangle on every frame. Coordinates
+are in input pixels and exclude the right and bottom bounds. With a reference
+for the current pose, region results also include reference luminance, mean
+positive per-pixel luminance error, fraction above reference and RGB MSE.
+`rypath-frame-benchmark --reconstruction temporal --history-limit N` measures
+one chosen horizon independently of the comparison driver.
+
 One new camera sample per pixel is not the total workload. Independent frames
 perform N full evaluations for N pixels. Area with m mutations performs
 `N*(5+m)` cold or `N*(6+m)` with eligible history, including fresh, temporal,
