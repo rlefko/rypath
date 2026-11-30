@@ -153,7 +153,7 @@ bool frame_motion_enabled(const FrameConfig &config) {
            config.estimator == FrameEstimator::area_replay &&
            config.area_path_domain == FrameAreaPathDomain::enhanced &&
            (config.enhanced_temporal_reprojection ||
-            config.selective_reuse == rypath_selective::Mode::guide);
+            rypath_selective::needs_geometry(config.selective_reuse, config.selective_tile_size));
 }
 namespace motion_wire = enhanced_motion_wire;
 namespace paired = rypath_area_pair_atlas;

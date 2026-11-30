@@ -63,7 +63,8 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     const bool compact = enhanced && wavefront && c.compact_enhanced_pairs;
     const bool motion =
         enhanced && wavefront &&
-        (c.enhanced_temporal_reprojection || c.selective_reuse == rypath_selective::Mode::guide);
+        (c.enhanced_temporal_reprojection ||
+         rypath_selective::needs_geometry(c.selective_reuse, c.selective_tile_size));
     const bool paired = area && wavefront && c.area_stencil == FrameAreaStencil::paired_gaussian16;
     const auto selection = rypath_stochastic_spatial::draw(
         static_cast<std::uint32_t>(f.area_serial), static_cast<std::uint32_t>(f.area_serial >> 32),

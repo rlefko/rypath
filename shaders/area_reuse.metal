@@ -11,6 +11,7 @@
 #include "../src/reuse_mis_shared.h"
 #include "../src/selective_reuse_shared.h"
 #include "../src/stochastic_spatial_shared.h"
+#include "../src/surface_pair_shared.h"
 namespace aw = rypath::area_wire;
 namespace pair_atlas = rypath_area_pair_atlas;
 namespace cw = rypath::contribution_wire;
@@ -305,6 +306,20 @@ inline bool area_selected_values(constant AreaArguments &a, uint slot, AreaNumbe
                : reservoir::positive_normal(normalizer.fraction) &&
                      reservoir::positive_normal(target.fraction);
 }
+inline uint area_surface_pair(constant AreaArguments &a, uint pixel, uint direction) {
+    if (!a.selective_mask[pixel])
+        return pixel;
+    const auto pose = a.paired_config->poses[direction - 1];
+    const auto cell = rypath_surface_pair::cell(pixel, a.config->width, a.config->height, direction,
+                                                pose.offset_x, pose.offset_y);
+    rypath_surface_pair::Quartet quartet{};
+    for (uint i = 0; i < 4; ++i) {
+        const uint candidate = cell.pixels[i];
+        if (candidate != rypath::enhanced_motion_wire::absent && a.selective_mask[candidate])
+            quartet.g[i] = a.selective_geometry[candidate];
+    }
+    return cell.pixels[rypath_surface_pair::donor(quartet, cell.corner)];
+}
 inline uint area_neighbor_direction(constant AreaArguments &a, uint pixel, uint direction) {
     if (a.config->stencil == aw::paired_gaussian16_stencil) {
         if (direction == 0)
@@ -313,6 +328,8 @@ inline uint area_neighbor_direction(constant AreaArguments &a, uint pixel, uint 
             AREA_FAIL(a, aw::invalid_config);
             return pixel;
         }
+        if (a.config->selective_tile_size == rypath_selective::surface_pairs)
+            return area_surface_pair(a, pixel, direction);
         const auto tile = a.paired_config->tiles[direction - 1];
         const auto pose = a.paired_config->poses[direction - 1];
         const auto result =

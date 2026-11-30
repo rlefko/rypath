@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "frame_sampling_identity.hpp"
 #include "selective_reuse_shared.h"
+#include "surface_pair_shared.h"
 #include <iostream>
 #include <stdexcept>
 using namespace rypath_selective;
@@ -8,8 +9,53 @@ void need(bool b, const char *s) {
     if (!b)
         throw std::runtime_error(s);
 }
+void check_surface_pairs() {
+    namespace sp = rypath_surface_pair;
+    for (Word width : {1u, 17u, 49u}) {
+        constexpr Word height = 37;
+        for (Word offset : {0u, 3u, 47u}) {
+            for (Word dir = 1; dir <= 4; ++dir) {
+                for (Word p = 0; p < width * height; ++p) {
+                    const auto c = sp::cell(p, width, height, dir, offset, offset + 1);
+                    need(c.pixels[c.corner] == p, "quartet preserves pixel at cropped edges");
+                    sp::Quartet q{};
+                    for (Word i = 0; i < 4; ++i) {
+                        const auto id = c.pixels[i];
+                        if (id == sp::em::absent)
+                            continue;
+                        const auto r = sp::cell(id, width, height, dir, offset, offset + 1);
+                        for (Word j = 0; j < 4; ++j)
+                            need(c.pixels[j] == r.pixels[j], "quartet order agrees at both ends");
+                        auto &g = q.g[i];
+                        g.status = sp::em::finite;
+                        g.pixel_footprint = 1;
+                        g.geometric_normal.z = 1;
+                        g.camera_relative_position = {float(id % width), float(id / width), 0};
+                    }
+                    const auto dst = sp::donor(q, c.corner);
+                    need(c.pixels[dst] != sp::em::absent && sp::donor(q, dst) == c.corner,
+                         "all cropped guide-generated maps are involutions");
+                }
+            }
+        }
+    }
+    sp::Quartet q{};
+    for (Word i = 0; i < 4; ++i) {
+        auto &g = q.g[i];
+        g.status = sp::em::finite;
+        g.geometric_normal.z = 1;
+        g.pixel_footprint = 1;
+        g.material = i & 1u;
+    }
+    need(sp::donor(q, 0) == 2 && sp::donor(q, 1) == 3, "compatible materials decide pairing");
+    q.g[2].camera_relative_position.z = 8;
+    need(sp::donor(q, 0) == 0 && sp::donor(q, 2) == 2, "disconnected planes retain singletons");
+    q.g[3].status = sp::em::sky;
+    need(sp::donor(q, 1) == 1 && sp::donor(q, 3) == 3, "unsupported pairs are singletons");
+}
 int main() {
     try {
+        check_surface_pairs();
         for (auto m : {Mode::eighth, Mode::quarter, Mode::half_coverage}) {
             unsigned count = 0;
             for (unsigned y = 0; y < 47; ++y)

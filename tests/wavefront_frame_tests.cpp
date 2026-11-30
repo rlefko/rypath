@@ -453,10 +453,10 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
         scene.perspective_lens = PerspectiveLens{.02f, 3.f};
     }
     auto pt = configuration(FrameExecution::wavefront);
-    pt.width = tile == 64 ? 512 : 16;
-    pt.height = 8;
-    pt.capacity = tile == 64 ? 127 : 7;
-    pt.quantum = tile == 64 ? 4 : 1;
+    pt.width = tile == 64 ? 512 : tile == rypath_selective::surface_pairs ? 64 : 16;
+    pt.height = tile == rypath_selective::surface_pairs ? 48 : 8;
+    pt.capacity = tile != 1 ? 127 : 7;
+    pt.quantum = tile != 1 ? 4 : 1;
     const unsigned pixels = pt.width * pt.height;
     auto baseline = build_frame_session(scene, pt);
     require(baseline.session != nullptr, baseline.diagnostic);
@@ -991,6 +991,10 @@ int main(int argc, char **argv) {
         require(device.device.compute_ray_tracing, "Wavefront tests require compute ray tracing");
         if (argc == 2 && std::string_view(argv[1]) == "--large-pools") {
             large_pool_cases();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--surface-pairs") {
+            selective_reuse_cases(false, false, false, rypath_selective::surface_pairs);
             return 0;
         }
         if (argc == 2 && (std::string_view(argv[1]) == "--selective-blocks" ||

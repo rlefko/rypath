@@ -204,7 +204,7 @@ const char *usage =
     "  --area-mutation-policy auto|legacy|spectral-refresh --area-stencil "
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
     "  [--area-path-domain summed|contribution|enhanced] [--area-contribution-replay full|prefix]\n"
-    "  [--selective-layout interleaved|blocks64 (default: interleaved)]\n"
+    "  [--selective-layout interleaved|blocks64|surface-pairs (default: interleaved)]\n"
     "  [--selective-execution mixed|compact (default: mixed)]\n"
     "  [--selective-reuse full|eighth|quarter|half|guide (Area arm only)]\n"
     "  [--area-reuse full|fresh (fresh requires --mutation-arms 0)]\n"
@@ -277,9 +277,10 @@ Options parse(int argc, char **argv) {
             require(policy.has_value(), "Area history cap policy must be fixed or duplication");
             o.history_cap_policy = policy.value_or(FrameHistoryCapPolicy::fixed);
         } else if (key == "--selective-layout") {
-            if (value != "interleaved" && value != "blocks64")
-                throw std::runtime_error("selective layout must be interleaved or blocks64");
-            o.selective_tile_size = value == "blocks64" ? 64u : 1u;
+            if (!rypath_selective::parse_layout(value))
+                throw std::runtime_error(
+                    "selective layout must be interleaved, blocks64 or surface-pairs");
+            o.selective_tile_size = rypath_selective::parse_layout(value);
         } else if (key == "--selective-execution") {
             if (value != "mixed" && value != "compact")
                 throw std::runtime_error("selective execution must be mixed or compact");
