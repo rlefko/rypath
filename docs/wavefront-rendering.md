@@ -8,7 +8,9 @@ independent choices; compare execution modes using the same intersection profile
 
 ## Scheduling
 
-A bounded pool holds up to 65,536 active paths. GPU queues carry pool indices;
+A bounded pool holds up to 65,536 active paths by default. The experimental
+`--capacity` option in the benchmark and interactive viewer permits up to 131,072.
+GPU queues carry pool indices;
 finished paths publish their owner contribution and release their slot for the
 next pixel. A single GPU dispatch reserves each refill's contiguous pixel range;
 lanes then initialize distinct owners without competing in a compare-exchange
