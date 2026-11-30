@@ -95,7 +95,7 @@ inline bool wavefront_config_valid(constant WavefrontArguments &a) {
                                           c.selective_reuse == 0 && !c.compact_enhanced_pairs)) &&
            c.compact_direct_residual <= 1 && (!c.compact_direct_residual || c.direct_split) &&
            c.direct_split <= 1 && (!c.direct_split || wavefront_enhanced()) && c.pixel_count > 0 &&
-           c.capacity > 0 && c.capacity <= wf::default_capacity && c.packet <= 2 &&
+           c.capacity > 0 && c.capacity <= wf::maximum_capacity && c.packet <= 2 &&
            (c.model == wire::demo_model || c.model == wire::pbrt_model) && c.group_width > 0 &&
            c.replay_enabled <= 1 &&
            (c.packet_events == 1 || c.packet_events == 2 || c.packet_events == 4) &&

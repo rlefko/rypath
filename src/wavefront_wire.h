@@ -8,6 +8,8 @@ using Word = render_wire::Word;
 enum : Word {
     contract = 31,
     default_capacity = 65536,
+    // Experimental explicit --capacity opt-in; default allocation remains unchanged.
+    maximum_capacity = 131072,
     packet_layout_constant = 23,
     packet_events_constant = 24,
     contribution_mode_constant = 27,

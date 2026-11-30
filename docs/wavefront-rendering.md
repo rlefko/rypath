@@ -63,11 +63,15 @@ reported sizes remain evidence for those revisions, not the current allocation.
 ## Reproducible comparisons
 
 The benchmark accepts `--execution wavefront|megakernel`,
-`--intersections native|compensated`, `--capacity 1..65536`, `--quantum 1..1024`
+`--intersections native|compensated`, `--capacity 1..131072`, `--quantum 1..1024`
 and `--group-width 1..256`. Device pipeline limits are also checked. Reports and
 EXR metadata record these controls and completed command counts. Capacity,
 quantum and group width describe wavefront scheduling and do not alter the
-megakernel control.
+megakernel control. The default pool remains 65,536 paths. Explicit capacities
+above 65,536 are an opt-in execution experiment; existing transient-memory,
+per-buffer and device working-set limits still apply. They change neither the
+sampling law nor the film tile size. Larger pools require scene-specific timing
+and same-AS raw/history controls before adoption.
 
 CPU wall time spans submission through final completion, including host callback
 gaps. GPU time is the sum of valid command-buffer timestamp intervals; it omits
