@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "area_wire.h"
 #include "frame_session.hpp"
+#include "frame_session_test_access.hpp"
 #include "pbrt_render.hpp"
+#include <cstring>
 
 #include <algorithm>
 #include <bit>
@@ -326,6 +329,145 @@ void packet_step_invocation_cases() {
             }
     }
 }
+void selective_reuse_cases(bool direct = false, bool direct_compact = false, bool compact = false,
+                           unsigned tile = 1) {
+    auto scene = diffuse(true);
+    scene.spectral_transport = SpectralTransport::hero;
+    scene.hero_wavelengths = HeroWavelengthSampling::visible;
+    auto pt = configuration(FrameExecution::wavefront);
+    pt.width = tile == 64 ? 512 : 16;
+    pt.height = 8;
+    pt.capacity = tile == 64 ? 127 : 7;
+    pt.quantum = tile == 64 ? 4 : 1;
+    const unsigned pixels = pt.width * pt.height;
+    auto baseline = build_frame_session(scene, pt);
+    require(baseline.session != nullptr, baseline.diagnostic);
+    auto reference_frame = submit(*baseline.session);
+    const auto reference = capture(*reference_frame, pt, true);
+    for (auto policy : {rypath_selective::Mode::eighth, rypath_selective::Mode::quarter,
+                        rypath_selective::Mode::half_coverage, rypath_selective::Mode::guide}) {
+        auto c = pt;
+        c.estimator = FrameEstimator::area_replay;
+        c.area_path_domain = FrameAreaPathDomain::enhanced;
+        c.contribution_replay = FrameContributionReplay::prefix;
+        c.area_stencil = FrameAreaStencil::paired_gaussian16;
+        c.spatial_mode = FrameSpatialMode::shared;
+        c.mutation_steps = 0;
+        c.selective_reuse = policy;
+        c.enhanced_direct_split = direct;
+        c.compact_direct_residual = direct_compact;
+        if (direct)
+            c.enhanced_suffix_cache = false;
+        c.compact_selective = compact;
+        c.selective_tile_size = tile;
+        std::unique_ptr<FrameSession> candidate, oracle;
+        if (compact) {
+            auto control = c;
+            control.compact_selective = false;
+            auto paired = FrameSessionTestAccess::build_shared_scene(scene, c, control);
+            require(paired.status == GeometryStatus::success, paired.diagnostic);
+            candidate = std::move(paired.sessions[0]);
+            oracle = std::move(paired.sessions[1]);
+        } else {
+            auto built = build_frame_session(scene, c);
+            require(built.session != nullptr, built.diagnostic);
+            candidate = std::move(built.session);
+        }
+        for (unsigned frame_index = 0; frame_index < 4; ++frame_index) {
+            auto frame = submit(*candidate);
+            const auto actual = capture(*frame, c, true);
+            const auto info = frame->wait();
+            if (oracle) {
+                auto paired_frame = submit(*oracle);
+                compare(actual, capture(*paired_frame, c, true),
+                        "compact/mixed shared-AS raw oracle");
+            }
+            unsigned active = 0;
+            for (unsigned pixel = 0; pixel < pixels; ++pixel) {
+                const auto m = policy == rypath_selective::Mode::guide
+                                   ? rypath_selective::Mode::quarter
+                                   : policy;
+                const bool enabled =
+                    rypath_selective::fixed(m, pixel % pt.width, pixel / pt.width, tile);
+                active += enabled;
+                for (unsigned ch = 0; ch < 3; ++ch) {
+                    require(std::isfinite(actual.raw_xyz[pixel][ch]), "selective finite output");
+                    if (!enabled) {
+                        const double a = actual.raw_xyz[pixel][ch],
+                                     b = reference.raw_xyz[pixel][ch];
+                        require(std::abs(a - b) <= 3e-6 + 3e-5 * std::abs(b),
+                                "inactive route equals paired PT path sum: pixel=" +
+                                    std::to_string(pixel) + " channel=" + std::to_string(ch) +
+                                    " actual=" + std::to_string(a) +
+                                    " expected=" + std::to_string(b));
+                    }
+                }
+            }
+            require(info.enhanced_direct_split == direct &&
+                        info.compact_direct_residual == direct_compact &&
+                        info.direct_residual_paths == (direct ? active : 0u),
+                    "Fresh residual belongs only to pixels in the direct reservoir domain");
+            require(info.compact_selective == compact &&
+                        (!compact || (info.selective_area_paths == active &&
+                                      info.selective_pt_paths == pixels - active)),
+                    "compact queue routes exactly one fresh path per pixel");
+            require(info.selective_reuse == policy && info.selective_area_pixels == active,
+                    "actual selective policy/density receipt");
+            require(info.history_used == (frame_index != 0) &&
+                        info.temporal_evaluation_cache_used == (frame_index != 0),
+                    "selective static history/cache");
+            require(info.fresh_candidates == pixels && info.completed_samples == pixels,
+                    "one fresh path and exactly one publication per pixel");
+        }
+        if (compact) {
+            auto canonical = c;
+            canonical.compact_direct_residual = false;
+            auto pair = FrameSessionTestAccess::build_shared_scene(scene, canonical, c);
+            require(pair.status == GeometryStatus::success, pair.diagnostic);
+            for (unsigned frame_index = 0; frame_index < 3; ++frame_index) {
+                auto a = submit(*pair.sessions[0]);
+                auto b = submit(*pair.sessions[1]);
+                const auto ai = a->wait(), bi = b->wait();
+                require(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
+                        ai.diagnostic + bi.diagnostic);
+                const auto ac =
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], ai.area_serial);
+                const auto bc =
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], bi.area_serial);
+                require(ac.status == GeometryStatus::success &&
+                            bc.status == GeometryStatus::success &&
+                            ac.history.size() == bc.history.size(),
+                        ac.diagnostic + bc.diagnostic);
+                require(std::memcmp(ac.history.data(), bc.history.data(),
+                                    ac.history.size() * sizeof(area_wire::History)) == 0,
+                        "Selective compact keeps canonical direct reservoir/history");
+            }
+        }
+        auto changed = FrameCamera{.camera = scene.camera, .raster_camera = scene.raster_camera};
+        if (!changed.raster_camera)
+            throw std::runtime_error("Selective motion fixture requires a raster camera");
+        changed.raster_camera->origin.x += policy == rypath_selective::Mode::guide ? 100.f : .1f;
+        auto moved =
+            candidate->submit({.sample_index = sample_index, .epoch = 73, .camera = changed});
+        require(moved.frame != nullptr, moved.diagnostic);
+        auto mi = moved.frame->wait();
+        require(mi.status == FrameStatus::complete && !mi.history_used &&
+                    !mi.temporal_evaluation_cache_used,
+                "changed camera resets selective history");
+        if (policy == rypath_selective::Mode::guide)
+            require(mi.selective_area_pixels == 0 && mi.selective_pair_pixels == 0,
+                    "guide mask transition to sky removes every reused pixel");
+        moved.frame.reset();
+        auto reset =
+            candidate->submit({.sample_index = sample_index, .epoch = 74, .camera = changed});
+        require(reset.frame != nullptr, reset.diagnostic);
+        auto ri = reset.frame->wait();
+        require(ri.status == FrameStatus::complete && !ri.history_used,
+                "epoch resets selective history");
+        std::cout << "selective policy " << rypath_selective::name(policy) << " passed"
+                  << std::endl;
+    }
+}
 void packet_history_cases() {
     for (const bool invisible : {false, true}) {
         const std::string name = invisible ? "Packet invisible history" : "Packet null history";
@@ -644,7 +786,9 @@ void invalid_and_async_failure() {
 }
 #endif
 } // namespace
-int main() {
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     try {
 #if RYPATH_TEST_WAVEFRONT_METAL
         const auto device = query_metal_device();
@@ -658,6 +802,25 @@ int main() {
             return 77;
 #endif
         require(device.device.compute_ray_tracing, "Wavefront tests require compute ray tracing");
+        if (argc == 2 && (std::string_view(argv[1]) == "--selective-blocks" ||
+                          std::string_view(argv[1]) == "--selective-blocks-direct" ||
+                          std::string_view(argv[1]) == "--selective-blocks-direct-compact")) {
+            const auto mode = std::string_view(argv[1]);
+            selective_reuse_cases(mode != "--selective-blocks",
+                                  mode == "--selective-blocks-direct-compact", true, 64);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--selective-compact") {
+            selective_reuse_cases(false, false, true);
+            return 0;
+        }
+        if (argc == 2 && (std::string_view(argv[1]) == "--selective-reuse" ||
+                          std::string_view(argv[1]) == "--selective-direct-reuse" ||
+                          std::string_view(argv[1]) == "--selective-direct-compact")) {
+            selective_reuse_cases(std::string_view(argv[1]) != "--selective-reuse",
+                                  std::string_view(argv[1]) == "--selective-direct-compact");
+            return 0;
+        }
         scheduling_case(diffuse(false), "Scalar diffuse");
         scheduling_case(diffuse(true), "Packet diffuse");
         packet_history_cases();

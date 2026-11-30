@@ -6,14 +6,19 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 23,
+    contract = 31,
     default_capacity = 65536,
     packet_layout_constant = 23,
     packet_events_constant = 24,
     contribution_mode_constant = 27,
     enhanced_mode_constant = 28,
     queued_slots_constant = 29,
-    leaf_texture_graphs_constant = 34
+    leaf_texture_graphs_constant = 34,
+    direct_split_constant = 35,
+    direct_continuation_constant = 36,
+    selective_reuse_constant = 37,
+    selective_pt_bundle_constant = 38,
+    direct_fresh_constant = 40
 };
 enum Failure : Word {
     invalid_config = 1u,
@@ -48,7 +53,10 @@ enum Argument : Word {
     enhanced_evaluation_id,
     enhanced_suffix_id,
     work_list_id,
-    donors_id
+    donors_id,
+    direct_residual_id,
+    selective_mask_id,
+    independent_xyz_id
 };
 struct Config {
     Word pixel_count, capacity, packet, model;
@@ -58,6 +66,10 @@ struct Config {
     Word contribution_replay; // full 0 / prefix 1; summed mode requires 0.
     Word contribution_serial_low, contribution_serial_high, compact_enhanced_pairs,
         mapped_evaluation;
+    Word direct_split = 0;
+    Word selective_reuse = 0, selective_fresh = 0;
+    Word compact_direct_residual = 0;
+    Word fresh_direct_collector = 0;
 };
 #if defined(__METAL_VERSION__)
 using Counter = metal::atomic_uint;
@@ -87,9 +99,10 @@ struct Contract {
     Word enhanced_state_bytes, enhanced_state_alignment;
     Word enhanced_record_bytes, enhanced_evaluation_bytes;
     Word suffix_entry_bytes, donor_bytes;
+    Word direct_fresh_state_bytes, direct_fresh_state_alignment;
 };
-static_assert(sizeof(Config) == 64 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
-                  sizeof(Contract) == 112,
+static_assert(sizeof(Config) == 84 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
+                  sizeof(Contract) == 120,
               "Wavefront host/shader ABI");
 static_assert(contribution_evaluation_id == 18 && contribution_state_id == 19,
               "Wavefront v17 contribution argument ABI");
@@ -112,3 +125,10 @@ static_assert(rypath::wavefront_wire::donors_id == 24 &&
 static_assert(__builtin_offsetof(rypath::wavefront_wire::Counters, queued_slots_lo) == 56 &&
                   __builtin_offsetof(rypath::wavefront_wire::Counters, queued_slots_hi) == 60,
               "Wavefront v23 queued-slot diagnostic ABI");
+
+static_assert(__builtin_offsetof(rypath::wavefront_wire::Config, direct_split) == 64 &&
+                  __builtin_offsetof(rypath::wavefront_wire::Config, selective_reuse) == 68 &&
+                  __builtin_offsetof(rypath::wavefront_wire::Config, compact_direct_residual) ==
+                      76 &&
+                  __builtin_offsetof(rypath::wavefront_wire::Config, fresh_direct_collector) == 80,
+              "Wavefront v31 preserves combined direct and selective fields");

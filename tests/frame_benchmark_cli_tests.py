@@ -15,6 +15,12 @@ def invoke(args, expected=1):
     return result
 
 help_text = invoke(["--help"], 0).stdout
+assert "--selective-reuse full|eighth|quarter|half|guide" in help_text
+for value in ("invalid", "Quarter", ""):
+    result = invoke(["--demo", "--output", "x.json", "--selective-reuse", value])
+    assert "selective reuse must be" in result.stderr
+result = invoke(["--demo", "--output", "x.json", "--selective-reuse", "quarter"])
+assert "selective reuse requires" in result.stderr
 assert "--film-jitter independent|coherent" in help_text
 for value in ("invalid", "Coherent", ""):
     result = invoke(["--demo", "--output", "x.json", "--film-jitter", value])
@@ -39,6 +45,20 @@ assert "--area-path-domain summed|contribution|enhanced" in help_text
 assert "--area-contribution-replay full|prefix" in help_text
 assert "--area-temporal-cache on|off" in help_text
 assert "--area-suffix-cache on|off" in help_text
+assert "--area-direct-split on|off" in help_text
+assert "--area-direct-continuation canonical|compact|collector" in help_text
+for value in ("invalid", "Compact", ""):
+    result = invoke(["--demo", "--output", "x.json", "--area-direct-continuation", value])
+    assert "area direct continuation must be canonical, compact or collector" in result.stderr
+result = invoke(["--demo", "--output", "x.json", "--area-direct-continuation", "compact"])
+assert "compact direct continuation requires direct split" in result.stderr
+result = invoke(["--demo", "--output", "x.json", "--area-direct-continuation", "collector"])
+assert "fresh direct collector requires direct split" in result.stderr
+for value in ("invalid", "On", ""):
+    result = invoke(["--demo", "--output", "x.json", "--area-direct-split", value])
+    assert "area direct split must be on or off" in result.stderr
+result = invoke(["--demo", "--output", "x.json", "--area-direct-split", "on"])
+assert "direct split requires" in result.stderr
 assert "--area-pair-compaction on|off" in help_text
 assert "--area-spatial-mode all|stochastic-pairs" in help_text
 for value in ("invalid", "stochastic-pairs"):
@@ -480,7 +500,7 @@ with tempfile.TemporaryDirectory() as directory:
             "--estimator", "area-replay", "--target-scale", "0.125"])
     settings = json.loads(destination.read_text())["settings"]
     assert settings["estimator"] == "area-replay" and settings["replay_contract"] == 1
-    assert settings["area_contract"] == 21
+    assert settings["area_contract"] == 24
     assert settings["requested_area_path_domain"] == settings["area_path_domain"] == "summed"
     assert settings["effective_area_path_domain"] is None
     for mode in ("off", "initial-seed", "initial-atom", "current"):
@@ -650,7 +670,7 @@ with tempfile.TemporaryDirectory() as directory:
                 "--estimator", "area-replay"])
         settings = json.loads(destination.read_text())["settings"]
         assert settings["requested_area_output"] == settings["area_output"] == policy
-        assert settings["area_contract"] == 21
+        assert settings["area_contract"] == 24
         assert settings["area_source_mis"] == "source-target-mis-v1"
     destination = root / "shared-spatial-mode.json"
     invoke(["--scene", str(malformed), "--output", str(destination),

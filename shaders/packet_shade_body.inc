@@ -19,7 +19,11 @@ uint slot;
 if (!wavefront_slot(a, lane, slot))
     return;
 #if RYPATH_PACKET_SHADE_HERO && !RYPATH_PACKET_SHADE_SEPARATED
-if (wavefront_enhanced() && wavefront_complete_null(a, slot))
+if (wavefront_enhanced() &&
+    !wavefront_selective_pt(
+        a, reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot]
+               .pixel) &&
+    wavefront_complete_null(a, slot))
     return;
 #endif
 #if RYPATH_PACKET_SHADE_HERO && RYPATH_PACKET_SHADE_SEPARATED
@@ -32,6 +36,18 @@ auto state = wavefront_load_hero_packed(a, slot);
 auto state = wavefront_load_packet_separated(a, slot);
 #else
 auto state = wavefront_load_packet(a, slot);
+#endif
+#if defined(RYPATH_PACKET_SHADE_DIRECT_RESIDUAL)
+if (!a.config->compact_direct_residual || wavefront_selective_pt(a, state.sample.pixel) ||
+    a.contribution_evaluation[state.sample.pixel].requested_slot !=
+        rypath_enhanced_path::fresh_slot || state.count < 3u)
+    return;
+#elif RYPATH_PACKET_SHADE_HERO && !RYPATH_PACKET_SHADE_SEPARATED
+if (rypath_enhanced_runtime::compact_direct_enabled(a.config->compact_direct_residual) &&
+    !wavefront_selective_pt(a, state.sample.pixel) &&
+    a.contribution_evaluation[state.sample.pixel].requested_slot ==
+        rypath_enhanced_path::fresh_slot && state.count >= 3u)
+    return;
 #endif
 // Keep the opt-in capability in every actual packed shade entry, including
 // all-diffuse specializations. A constant supplied to an unrelated/old entry
@@ -92,9 +108,37 @@ if (!rypath_packet_event::ready_valid(needs_hit, traced.ready)) {
 }
 rypath_bdpt::packet_pt_step_pretraced(resources, state,
                                       a.config->replay_enabled ? &replay : nullptr, traced.hit);
+#elif defined(RYPATH_PACKET_SHADE_DIRECT_FRESH)
+if (a.contribution_evaluation[owner].requested_slot != rypath_enhanced_path::fresh_slot) {
+    wavefront_fail(a, wf::invalid_sample);
+    return;
+}
+if (state.count < 3u) {
+    auto collected = reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot];
+    rypath_direct_fresh_runtime::Sink sink{collected, a.cie, p, *a.config, owner,
+                                           a.enhanced_records, a.enhanced_evaluation};
+    rypath_bdpt::packet_pt_step_direct_fresh(resources, state, &replay, sink);
+    if (collected.failed) {
+        wavefront_fail(a, wf::invalid_sample);
+        return;
+    }
+    if (state.count >= 3u || state.complete) {
+        float3 direct;
+        rypath::contribution_wire::Evaluation evaluated;
+        if (!sink.finish(direct, evaluated)) {
+            wavefront_fail(a, wf::invalid_sample);
+            return;
+        }
+        a.contribution_evaluation[owner] = evaluated;
+        a.raw_xyz[owner] = {direct.x, direct.y, direct.z};
+    }
+    reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot] = collected;
+} else {
+    rypath_bdpt::packet_pt_step(resources, state, &replay);
+}
 #elif RYPATH_PACKET_SHADE_EVENTS == 1
 #if RYPATH_PACKET_SHADE_HERO && !RYPATH_PACKET_SHADE_SEPARATED
-if (wavefront_enhanced()) {
+if (wavefront_enhanced() && !wavefront_selective_pt(a, owner)) {
     auto enhanced =
         reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot];
     rypath_enhanced_runtime::Sink sink{enhanced,
@@ -105,15 +149,45 @@ if (wavefront_enhanced()) {
                                        a.enhanced_records,
                                        a.enhanced_evaluation,
                                        a.enhanced_suffix,
-                                       a.counters};
+                                       a.counters,
+                                       a.direct_residual};
     rypath_bdpt::packet_pt_step_enhanced(resources, state, &replay, sink);
+    if (rypath_enhanced_runtime::compact_direct_enabled(a.config->compact_direct_residual) &&
+        sink.fresh() && !state.complete && state.count >= 3u) {
+        const float survival = enhanced.discovery.probability;
+        if (!(survival > 0 && survival <= 1) || !sink.close_direct_domain()) {
+            wavefront_fail(a, wf::invalid_sample);
+            return;
+        }
+        // Past discovery has already decided survival; compensate once at the
+        // handoff. Later roulette uses ordinary hero PT with its actual PDFs.
+        for (uint k = 0; k < 4; ++k) {
+            const auto compensated = rypath_direct_split::compensate(state.beta[k], survival);
+            if (compensated.status != rypath_enhanced_path::Status::ok) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
+            state.beta[k] = compensated.value;
+        }
+        float3 direct;
+        rypath::contribution_wire::Evaluation evaluated;
+        const auto request = a.contribution_evaluation[owner];
+        if (!sink.finish(request, direct, evaluated)) {
+            wavefront_fail(a, wf::invalid_sample);
+            return;
+        }
+        // This is a private leaf receipt, not completion or history publication.
+        // The residual kernel alone claims the full fresh trajectory's done bit.
+        a.contribution_evaluation[owner] = evaluated;
+        a.raw_xyz[owner] = {direct.x, direct.y, direct.z};
+    }
     reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot] =
         enhanced;
     if (enhanced.failed) {
         wavefront_fail(a, wf::invalid_sample);
         return;
     }
-} else if (wavefront_contribution()) {
+} else if (wavefront_contribution() && !wavefront_selective_pt(a, owner)) {
     auto contribution =
         reinterpret_cast<device rypath_contribution_runtime::State *>(a.contribution_state)[slot];
     rypath_contribution_runtime::Sink sink{contribution, a.cie, p, *a.config, state.sample.pixel};
@@ -126,11 +200,17 @@ if (wavefront_enhanced()) {
     }
 } else
 #endif
-    rypath_bdpt::packet_pt_step(resources, state, a.config->replay_enabled ? &replay : nullptr);
+    rypath_bdpt::packet_pt_step(resources, state,
+                                a.config->replay_enabled && !wavefront_selective_pt(a, owner)
+                                    ? &replay
+                                    : nullptr);
 #else
 #pragma unroll
 for (uint event = 0; event < RYPATH_PACKET_SHADE_EVENTS && !state.complete; ++event)
-    rypath_bdpt::packet_pt_step(resources, state, a.config->replay_enabled ? &replay : nullptr);
+    rypath_bdpt::packet_pt_step(resources, state,
+                                a.config->replay_enabled && !wavefront_selective_pt(a, owner)
+                                    ? &replay
+                                    : nullptr);
 #endif
 #if RYPATH_PACKET_SHADE_SEPARATED
 wavefront_store_packet_separated(a, slot, state);
@@ -150,7 +230,7 @@ if (state.complete) {
         return;
     }
 #if RYPATH_PACKET_SHADE_HERO && !RYPATH_PACKET_SHADE_SEPARATED
-    if (wavefront_enhanced()) {
+    if (wavefront_enhanced() && !wavefront_selective_pt(a, owner)) {
         auto enhanced =
             reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot];
         rypath_enhanced_runtime::Sink sink{enhanced,
@@ -161,7 +241,8 @@ if (state.complete) {
                                            a.enhanced_records,
                                            a.enhanced_evaluation,
                                            a.enhanced_suffix,
-                                           a.counters};
+                                           a.counters,
+                                           a.direct_residual};
         const auto request = a.contribution_evaluation[pixel];
         rypath::contribution_wire::Evaluation evaluated;
         if (!sink.finish(request, value, evaluated)) {
@@ -169,7 +250,7 @@ if (state.complete) {
             return;
         }
         a.contribution_evaluation[pixel] = evaluated;
-    } else if (wavefront_contribution()) {
+    } else if (wavefront_contribution() && !wavefront_selective_pt(a, owner)) {
         auto contribution = reinterpret_cast<device rypath_contribution_runtime::State *>(
             a.contribution_state)[slot];
         rypath_contribution_runtime::Sink sink{contribution, a.cie, p, *a.config, pixel};
@@ -182,7 +263,24 @@ if (state.complete) {
         a.contribution_evaluation[pixel] = evaluated;
     }
 #endif
+#if defined(RYPATH_PACKET_SHADE_DIRECT_FRESH)
+    a.direct_residual[pixel] = {value.x, value.y, value.z};
+    wavefront_publish(a, pixel, float3(0), false, true);
+#elif defined(RYPATH_PACKET_SHADE_DIRECT_RESIDUAL)
+    const auto prefix = a.direct_residual[pixel];
+    value += float3(prefix.x, prefix.y, prefix.z);
+    if (!all(isfinite(value))) {
+        wavefront_fail(a, wf::invalid_sample);
+        return;
+    }
+    a.direct_residual[pixel] = {value.x, value.y, value.z};
+    wavefront_publish(a, pixel, float3(0), false, true);
+#else
+    if (wavefront_selective_pt(a, pixel))
+        a.independent_xyz[pixel] = {value.x, value.y, value.z};
+
     wavefront_publish(a, pixel, value);
+#endif
     wavefront_append(a, &a.counters->free, a.free_slots, slot);
 } else {
     wavefront_append(a, &a.counters->out, a.queue_out, slot);

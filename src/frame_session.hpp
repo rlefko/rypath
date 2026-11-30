@@ -3,6 +3,7 @@
 #include "frame_work_diagnostics.hpp"
 #include "gpu_diagnostics.hpp"
 #include "metal_render.hpp"
+#include "selective_reuse_shared.h"
 #include "shared_coating_contract.h"
 #include "stochastic_spatial_shared.h"
 #include <optional>
@@ -39,6 +40,13 @@ inline constexpr const char *frame_coating_proposal_source_name(FrameCoatingProp
     return policy == FrameCoatingProposal::hero_only        ? "legacy-default"
            : policy == FrameCoatingProposal::shared_diffuse ? "explicit-frame-session-v1"
                                                             : "invalid";
+}
+
+inline constexpr const char *frame_direct_continuation_name(bool compact_residual,
+                                                            bool fresh_collector) {
+    if (fresh_collector)
+        return "collector";
+    return compact_residual ? "compact" : "canonical";
 }
 
 enum class FrameAreaPathDomain { summed = 0, contribution = 1, enhanced = 2 };
@@ -230,10 +238,17 @@ struct FrameConfig {
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     // Effective only for Enhanced Area prefix replay; disabled mode replays suffixes.
     bool enhanced_suffix_cache = true;
+    // Experimental fixed D={N0,E1}; complement comes from the same fresh trajectory.
+    bool enhanced_direct_split = false;
+    bool compact_direct_residual = false;
+    bool fresh_direct_collector = false;
     // Experimental admission of nonnull Enhanced requests; all fresh owners run.
     bool compact_enhanced_pairs = false;
     // Fresh extraction ends before temporal/spatial reuse and publishes no history.
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    bool compact_selective = false;
+    std::uint32_t selective_tile_size = 1;
     // Choose how to evaluate the four pairwise spatial MIS terms.
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     FrameAreaDuplication area_duplication = FrameAreaDuplication::off;
@@ -322,6 +337,11 @@ struct FrameInfo {
     bool enhanced_pair_compaction = false;
     bool stochastic_spatial_pairs = false;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    bool compact_selective = false;
+    std::uint32_t selective_tile_size = 1;
+    std::uint32_t selective_area_pixels = 0, selective_pair_pixels = 0;
+    std::uint32_t selective_pt_paths = 0, selective_area_paths = 0;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     std::uint32_t stochastic_forward_atlas = 0, stochastic_canonical_atlas = 0;
     bool enhanced_temporal_reprojection_requested = false;
@@ -337,6 +357,11 @@ struct FrameInfo {
     FrameAreaStencil area_stencil = FrameAreaStencil::adjacent;
     FrameAreaAtlasInfo paired_atlas{};
     FrameAreaDuplicationInfo duplication{};
+    bool enhanced_direct_split = false;
+    bool compact_direct_residual = false;
+    bool fresh_direct_collector = false;
+    std::uint64_t direct_residual_paths = 0;
+    std::uint32_t direct_collector_law = 0, direct_collector_state_bytes = 0;
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     std::uint32_t contribution_depth = 0;

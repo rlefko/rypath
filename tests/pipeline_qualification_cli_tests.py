@@ -255,6 +255,7 @@ sys.exit(main(sys.argv[2:]))
 def qualification_checks(executable):
     help_result = run(executable, ["--help"])
     assert help_result.returncode == 0 and "reference-spp" in help_result.stdout
+    assert "--selective-reuse full|eighth|quarter|half|guide" in help_result.stdout
     assert "--first-evaluation-seed-index N (default: 0)" in help_result.stdout
     assert "--motion-references anchors|every-pose (default: anchors)" in help_result.stdout
     assert "--area-history-cap-policy fixed|duplication" in help_result.stdout
@@ -265,6 +266,12 @@ def qualification_checks(executable):
         source = root / "missing.pbrt"
         base = ["--scene", source, "--output-dir", destination]
         invalid = [
+            base + ["--metric-region", "empty,1,1,1,2"],
+            base + ["--metric-region", "outside,0,0,99999,2"],
+            base + ["--metric-region", "broken,0,0,1junk,2"],
+            base + ["--metric-region", "same,0,0,1,1", "--metric-region", "same,0,0,2,2"],
+            base + ["--selective-reuse", "invalid"],
+            base + ["--selective-reuse", "quarter"],
             base + ["--first-evaluation-seed-index", "-1"],
             base + ["--first-evaluation-seed-index", "4294967296"],
             base + ["--first-evaluation-seed-index", "1junk"],
@@ -281,11 +288,20 @@ def qualification_checks(executable):
             base + ["--area-spatial-mode", "stochastic-pairs"],
             base + ["--area-contribution-replay", "invalid"],
             base + ["--area-contribution-replay", "prefix"],
+            base + ["--area-direct-split", "sometimes"],
+            base + ["--area-direct-continuation", "compact"],
+            base + ["--area-direct-continuation", "collector"],
+            base + ["--area-direct-continuation", "fast"],
+            base + ["--area-direct-split", "on"],
+            base + ["--area-direct-split", "on", "--area-path-domain", "enhanced",
+                    "--area-contribution-replay", "prefix", "--mutation-arms", "0"],
             base + ["--area-suffix-cache", "true"],
             base + ["--area-pair-compaction", "on"],
             base + ["--area-pair-compaction", "invalid"],
             base + ["--area-temporal-reprojection", "dual"],
             base + ["--area-temporal-reprojection", "invalid"],
+            base + ["--progressive-raw-metrics", "maybe"],
+            base + ["--progressive-raw-metrics", "on", "--motion-offset", "0.1"],
             base + ["--metric-region", "roof,0,0,321,10"],
             base + ["--metric-region", "roof,0,0,10,0"],
             base + ["--metric-region", "roof,0,0,10,9", "--metric-region", "roof,0,0,2,2"],
@@ -328,10 +344,31 @@ def qualification_checks(executable):
             base + ["--reconstruction", "raw-rgb"], base + ["--reconstruction", "unknown"],
             base + ["--reconstruction", "temporal", "--reconstruction", "metalfx"],
         ]
+        collector_base = base + ["--area-path-domain", "enhanced", "--area-contribution-replay", "prefix",
+                                 "--area-direct-split", "on", "--area-direct-continuation", "collector",
+                                 "--area-suffix-cache", "off", "--mutation-arms", "0"]
+        invalid += [collector_base + extra for extra in (
+            ["--area-pair-compaction", "on"],
+            ["--area-temporal-reprojection", "dual"],
+            ["--selective-reuse", "eighth", "--area-stencil", "paired-gaussian16",
+             "--area-spatial-mode", "stochastic-shared"],
+            ["--selective-execution", "compact"],
+            ["--selective-layout", "blocks64"],
+        )]
         for arguments in invalid:
             result = run(executable, arguments)
             assert result.returncode != 0 and result.stderr, arguments
             assert not destination.exists(), "Invalid options created output"
+        collector_destination = root / "collector-source-failure"
+        collector_arguments = [str(collector_destination) if item == destination else item
+                               for item in collector_base]
+        collector_result = run(executable, collector_arguments)
+        assert collector_result.returncode != 0
+        collector_report = json.loads((collector_destination / "summary.json").read_text(),
+                                      object_pairs_hook=unique_object)
+        assert collector_report["settings"]["requested_area_direct_continuation"] == "collector"
+        assert collector_report["settings"]["requested_fresh_direct_collector"] is True
+        assert not collector_report["complete"] and not list(collector_destination.glob("*.exr"))
         existing = root / "existing"
         existing.mkdir()
         sentinel = existing / "summary.json"
@@ -353,7 +390,7 @@ def qualification_checks(executable):
                                 object_pairs_hook=unique_object)
             assert report["complete"] is False
             assert report["schema"] == 2
-            assert report["settings"]["area_contract"] == 21
+            assert report["settings"]["area_contract"] == 24
             assert report["settings"]["area_output"] == "conditional-mean"
             assert report["settings"]["area_target"] == "quarter-l1-v1"
             assert report["settings"]["area_source_mis"] == "source-target-mis-v1"
@@ -375,7 +412,7 @@ def qualification_checks(executable):
         assert result.returncode != 0
         selected = json.loads((destination / "summary.json").read_text())
         assert selected["schema"] == 2 and selected["settings"]["area_output"] == "selected"
-        assert selected["settings"]["area_contract"] == 21
+        assert selected["settings"]["area_contract"] == 24
         # These are requested settings of a failed preflight, never fabricated
         # runtime evidence. Independent reference/arm stay separate from Area.
         destination = root / "enhanced-configuration"

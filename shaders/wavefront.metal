@@ -3,6 +3,7 @@
 // Included after render.metal's scalar and packet definitions, never compiled separately.
 #include "../src/wavefront_wire.h"
 #include "contribution_sink.h"
+#include "direct_fresh_sink.h"
 #include "enhanced_sink.h"
 #include "frame_sensor.h"
 #include "packet_event_gate.h"
@@ -13,6 +14,16 @@ constant uint rypath_wavefront_packet_layout [[function_constant(wf::packet_layo
 constant uint rypath_wavefront_packet_events [[function_constant(wf::packet_events_constant)]];
 constant bool rypath_wavefront_contribution [[function_constant(wf::contribution_mode_constant)]];
 constant bool rypath_wavefront_enhanced [[function_constant(wf::enhanced_mode_constant)]];
+constant bool rypath_wavefront_selective [[function_constant(wf::selective_reuse_constant)]];
+constant bool rypath_selective_pt_bundle [[function_constant(wf::selective_pt_bundle_constant)]];
+inline bool wavefront_selective_pt_bundle() {
+    return is_function_constant_defined(rypath_selective_pt_bundle) ? rypath_selective_pt_bundle
+                                                                    : false;
+}
+inline bool wavefront_selective() {
+    return is_function_constant_defined(rypath_wavefront_selective) ? rypath_wavefront_selective
+                                                                    : false;
+}
 constant bool rypath_wavefront_queued_slots [[function_constant(wf::queued_slots_constant)]];
 inline bool wavefront_queued_slots() {
     return is_function_constant_defined(rypath_wavefront_queued_slots)
@@ -67,6 +78,9 @@ struct WavefrontArguments {
     device rypath_enhanced_suffix_tape::Entry *enhanced_suffix [[id(wf::enhanced_suffix_id)]];
     device uint *work_list [[id(wf::work_list_id)]];
     device const rypath::enhanced_motion_wire::Donor *donors [[id(wf::donors_id)]];
+    device wire::Point *direct_residual [[id(wf::direct_residual_id)]];
+    device const uint *selective_mask [[id(wf::selective_mask_id)]];
+    device wire::Point *independent_xyz [[id(wf::independent_xyz_id)]];
 };
 inline void wavefront_fail(constant WavefrontArguments &a, uint failure) {
     atomic_fetch_or_explicit(&a.counters->failure, failure, memory_order_relaxed);
@@ -76,18 +90,25 @@ inline bool wavefront_failed(constant WavefrontArguments &a) {
 }
 inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
-    return c.pixel_count > 0 && c.capacity > 0 && c.capacity <= wf::default_capacity &&
-           c.packet <= 2 && (c.model == wire::demo_model || c.model == wire::pbrt_model) &&
-           c.group_width > 0 && c.replay_enabled <= 1 &&
+    return c.fresh_direct_collector <= 1 &&
+           (!c.fresh_direct_collector || (c.direct_split && !c.compact_direct_residual &&
+                                          c.selective_reuse == 0 && !c.compact_enhanced_pairs)) &&
+           c.compact_direct_residual <= 1 && (!c.compact_direct_residual || c.direct_split) &&
+           c.direct_split <= 1 && (!c.direct_split || wavefront_enhanced()) && c.pixel_count > 0 &&
+           c.capacity > 0 && c.capacity <= wf::default_capacity && c.packet <= 2 &&
+           (c.model == wire::demo_model || c.model == wire::pbrt_model) && c.group_width > 0 &&
+           c.replay_enabled <= 1 &&
            (c.packet_events == 1 || c.packet_events == 2 || c.packet_events == 4) &&
            c.packet_layout <= 2 && (c.packet_layout != 2 || c.packet_events == 1) &&
            (c.packet || (c.packet_events == 1 && c.packet_layout == 0)) &&
            c.packet_layout == wavefront_packet_layout() &&
            c.packet_events == wavefront_packet_events() &&
            c.contribution_replay <= rypath::contribution_wire::prefix_replay &&
-           c.compact_enhanced_pairs <= 1 && c.mapped_evaluation <= 1 &&
+           c.compact_enhanced_pairs <= 1 && c.mapped_evaluation <= 1 && c.selective_reuse <= 4 &&
+           c.selective_fresh <= 1 && (!c.selective_reuse || wavefront_selective()) &&
            (!c.mapped_evaluation || wavefront_enhanced()) &&
-           (!c.compact_enhanced_pairs || wavefront_enhanced()) &&
+           (!c.compact_enhanced_pairs || wavefront_enhanced() ||
+            (wavefront_selective() && c.selective_fresh)) &&
            (!wavefront_enhanced() || wavefront_contribution()) &&
            c.contribution_mode == (wavefront_enhanced() ? 2u : uint(wavefront_contribution())) &&
            (wavefront_contribution()
@@ -261,6 +282,10 @@ inline void wavefront_store_packet(constant WavefrontArguments &a, uint slot,
     else
         wavefront_store_packet_separated(a, slot, state);
 }
+inline bool wavefront_selective_pt(constant WavefrontArguments &a, uint pixel) {
+    return wavefront_selective() && a.config->selective_fresh &&
+           (wavefront_selective_pt_bundle() || !a.selective_mask[pixel]);
+}
 inline bool wavefront_slot(constant WavefrontArguments &a, uint lane, thread uint &slot) {
     if (wavefront_failed(a))
         return false;
@@ -288,7 +313,8 @@ inline void wavefront_append(constant WavefrontArguments &a, device atomic_uint 
     queue[position] = slot;
 }
 inline void wavefront_publish(constant WavefrontArguments &a, uint pixel,
-                              const thread float3 &value, bool admission_null = false) {
+                              const thread float3 &value, bool admission_null = false,
+                              bool preserve_raw = false) {
     if (pixel >= a.config->pixel_count || !all(isfinite(value))) {
         wavefront_fail(a, wf::invalid_sample);
         return;
@@ -300,7 +326,8 @@ inline void wavefront_publish(constant WavefrontArguments &a, uint pixel,
         wavefront_fail(a, wf::duplicate_sample);
         return;
     }
-    a.raw_xyz[pixel] = {value.x, value.y, value.z};
+    if (!preserve_raw)
+        a.raw_xyz[pixel] = {value.x, value.y, value.z};
     atomic_fetch_add_explicit(&a.counters->completed, 1u, memory_order_relaxed);
 }
 // The same selected-null validation/publication law serves a queued slot and
@@ -437,14 +464,26 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
     if (wavefront_enhanced()) {
         const auto request = a.contribution_evaluation[pixel];
         const auto owned = a.enhanced_evaluation[pixel];
-        const auto state = rypath_enhanced_runtime::begin(request, *a.config, pixel, owned);
-        reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot] =
-            state;
-        if (state.failed ||
-            (a.config->compact_enhanced_pairs &&
-             request.requested_slot == rypath::contribution_wire::enhanced_null_slot)) {
-            wavefront_fail(a, wf::invalid_sample);
-            return;
+        if (a.config->fresh_direct_collector &&
+            request.requested_slot == rypath_enhanced_path::fresh_slot) {
+            if (!rypath_enhanced_runtime::pending_owned(owned, a.config->pixel_count, pixel,
+                                                        true) ||
+                request.ready || request.selected_slot != rypath_enhanced_path::fresh_slot ||
+                as_type<uint>(request.normalizer)) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
+            reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot] = {};
+        } else {
+            const auto state = rypath_enhanced_runtime::begin(request, *a.config, pixel, owned);
+            reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot] =
+                state;
+            if (state.failed ||
+                (a.config->compact_enhanced_pairs &&
+                 request.requested_slot == rypath::contribution_wire::enhanced_null_slot)) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
         }
         wavefront_clear_owned_suffix(a, pixel, request, owned);
         if (request.requested_slot == rypath::contribution_wire::enhanced_null_slot)
@@ -461,10 +500,10 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
     }
     if (a.config->packet) {
         ulong index = 0;
-        wire::Sample sample = a.config->replay_enabled
-                                  ? begin_replay_sample(p, tables, evaluation_pixel, replay)
-                                  : begin_sample(p, tables, pixel, index);
-        if (!a.config->replay_enabled) {
+        const bool use_replay = a.config->replay_enabled && !wavefront_selective_pt(a, pixel);
+        wire::Sample sample = use_replay ? begin_replay_sample(p, tables, evaluation_pixel, replay)
+                                         : begin_sample(p, tables, pixel, index);
+        if (!use_replay) {
             const auto lens = draw_words(p, tables, sample, index, 1);
             sample.lens_words[0] = lens.x;
             sample.lens_words[1] = lens.y;
@@ -496,7 +535,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v23(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v31(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),
@@ -524,7 +563,9 @@ kernel void rypath_wavefront_contract_v23(device wf::Contract *out [[buffer(0)]]
             sizeof(rypath::enhanced_wire::Record),
             sizeof(rypath::enhanced_wire::Evaluation),
             sizeof(rypath_enhanced_suffix_tape::Entry),
-            sizeof(rypath::enhanced_motion_wire::Donor)};
+            sizeof(rypath::enhanced_motion_wire::Donor),
+            sizeof(rypath_direct_fresh::State),
+            alignof(rypath_direct_fresh::State)};
 }
 kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
                                    uint lane [[thread_position_in_grid]]) {
@@ -563,6 +604,22 @@ kernel void rypath_wavefront_admit_all_pixels(constant wire::Parameters &p [[buf
     if (!wavefront_parameters(a, p) || !a.config->compact_enhanced_pairs ||
         pixel >= a.config->pixel_count)
         return;
+    if (wavefront_selective() && a.config->selective_fresh) {
+        const bool included = bool(a.selective_mask[pixel]) == wavefront_enhanced();
+        if (!included) {
+            wavefront_publish(a, pixel, float3(0), true);
+            atomic_fetch_add_explicit(&a.counters->null_completed, 1u, memory_order_relaxed);
+            return;
+        }
+        const uint position =
+            atomic_fetch_add_explicit(&a.counters->work_count, 1u, memory_order_relaxed);
+        if (position >= a.config->pixel_count) {
+            wavefront_fail(a, wf::queue_overflow);
+            return;
+        }
+        a.work_list[position] = pixel;
+        return;
+    }
     uint evaluation_pixel;
     if (!wavefront_evaluation_pixel(a, pixel, evaluation_pixel))
         return;
@@ -923,6 +980,42 @@ rypath_wavefront_shade_packet_split(RYPATH_WAVEFRONT_PARAMETERS(instance_acceler
 #undef RYPATH_PACKET_SHADE_SEPARATED
 }
 
+kernel void rypath_wavefront_shade_direct_fresh_v1(
+    RYPATH_WAVEFRONT_PARAMETERS(instance_acceleration_structure)) {
+    if (!rypath_direct_fresh_runtime::enabled(a.config->fresh_direct_collector)) {
+        wavefront_fail(a, wf::invalid_config);
+        return;
+    }
+#define RYPATH_PACKET_SHADE_DIRECT_FRESH 1
+#define RYPATH_PACKET_SHADE_HERO 1
+#define RYPATH_PACKET_SHADE_SEPARATED 0
+#define RYPATH_PACKET_SHADE_EVENTS 1
+#define RYPATH_PACKET_SHADE_PRETRACED 0
+#include "packet_shade_body.inc"
+#undef RYPATH_PACKET_SHADE_PRETRACED
+#undef RYPATH_PACKET_SHADE_EVENTS
+#undef RYPATH_PACKET_SHADE_SEPARATED
+#undef RYPATH_PACKET_SHADE_HERO
+#undef RYPATH_PACKET_SHADE_DIRECT_FRESH
+}
+
+// Fresh complementary transport only. A preceding direct-domain event closes
+// D and compensates its surviving beta before this compact ordinary PT kernel.
+kernel void rypath_wavefront_shade_direct_residual_v1(
+    RYPATH_WAVEFRONT_PARAMETERS(instance_acceleration_structure)) {
+#define RYPATH_PACKET_SHADE_DIRECT_RESIDUAL 1
+#define RYPATH_PACKET_SHADE_HERO 1
+#define RYPATH_PACKET_SHADE_SEPARATED 0
+#define RYPATH_PACKET_SHADE_EVENTS 1
+#define RYPATH_PACKET_SHADE_PRETRACED 0
+#include "packet_shade_body.inc"
+#undef RYPATH_PACKET_SHADE_PRETRACED
+#undef RYPATH_PACKET_SHADE_EVENTS
+#undef RYPATH_PACKET_SHADE_SEPARATED
+#undef RYPATH_PACKET_SHADE_HERO
+#undef RYPATH_PACKET_SHADE_DIRECT_RESIDUAL
+}
+
 #undef RYPATH_WAVEFRONT_PARAMETERS
 
 kernel void rypath_wavefront_prepare_refill(constant WavefrontArguments &a [[buffer(1)]],
@@ -941,7 +1034,10 @@ kernel void rypath_wavefront_prepare_refill(constant WavefrontArguments &a [[buf
     if (free > a.config->capacity || out > a.config->capacity || current > a.config->capacity ||
         free + out != current || next > a.config->pixel_count || completed > next ||
         out != next - completed || null_completed > completed ||
-        (!wavefront_enhanced() && null_completed != 0) ||
+        (!wavefront_enhanced() &&
+         !(wavefront_selective_pt_bundle() && wavefront_selective() && a.config->selective_fresh &&
+           a.config->compact_enhanced_pairs) &&
+         null_completed != 0) ||
         !wavefront_work_counters(a, next, completed, null_completed))
         wavefront_fail(a, wf::invalid_counters);
     if (wavefront_failed(a)) {
@@ -1026,7 +1122,10 @@ kernel void rypath_wavefront_advance(constant WavefrontArguments &a [[buffer(1)]
         completed > a.config->pixel_count || next > a.config->pixel_count ||
         (a.config->compact_enhanced_pairs && (completed > next || count != next - completed)) ||
         (count == 0 && completed != a.config->pixel_count) || null_completed > completed ||
-        (!wavefront_enhanced() && null_completed != 0) ||
+        (!wavefront_enhanced() &&
+         !(wavefront_selective_pt_bundle() && wavefront_selective() && a.config->selective_fresh &&
+           a.config->compact_enhanced_pairs) &&
+         null_completed != 0) ||
         !wavefront_work_counters(a, next, completed, null_completed))
         wavefront_fail(a, wf::invalid_counters);
     if (wavefront_failed(a))

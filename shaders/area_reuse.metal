@@ -9,6 +9,7 @@
 #include "../src/enhanced_resampling_decision_shared.h"
 #include "../src/mutation_shared.h"
 #include "../src/reuse_mis_shared.h"
+#include "../src/selective_reuse_shared.h"
 #include "../src/stochastic_spatial_shared.h"
 namespace aw = rypath::area_wire;
 namespace pair_atlas = rypath_area_pair_atlas;
@@ -43,6 +44,11 @@ struct AreaArguments {
     device const pair_atlas::Entry *paired_atlas [[id(aw::paired_atlas_id)]];
     device const pair_atlas::Config *paired_config [[id(aw::paired_config_id)]];
     device const ushort *previous_duplication_counts [[id(aw::previous_duplication_counts_id)]];
+    device const wire::Point *direct_residual [[id(aw::direct_residual_id)]];
+    device uint *selective_mask [[id(aw::selective_mask_id)]];
+    device const wire::Point *independent_xyz [[id(aw::independent_xyz_id)]];
+    device const rypath::enhanced_motion_wire::Geometry *selective_geometry
+        [[id(aw::selective_geometry_id)]];
 };
 // The existing sticky flag atomic also selects the sole record writer. Other
 // lanes never read this record; command completion precedes every host read.
@@ -121,13 +127,16 @@ inline bool area_config(constant AreaArguments &a, uint pixel) {
         (c.temporal_cache && !c.history_used) || c.temporal_reprojection > 1 ||
         (c.temporal_reprojection &&
          (c.contribution_mode != cw::enhanced || !c.history_used || c.temporal_cache)) ||
+        !rypath_selective::valid_tile(c.selective_tile_size) || c.selective_reuse > 4 ||
         c.spatial_mode > 2 ||
         (c.spatial_mode &&
          (c.contribution_mode != cw::enhanced || c.stencil != aw::paired_gaussian16_stencil ||
           !rypath_stochastic_spatial::valid({c.forward_atlas, c.canonical_atlas}))) ||
         (c.spatial_mode == 2 && c.forward_atlas != c.canonical_atlas) ||
         (!c.spatial_mode && (c.forward_atlas || c.canonical_atlas)) || c.history_cap_policy > 1 ||
-        (c.history_cap_policy && c.contribution_mode != cw::enhanced) ||
+        (c.history_cap_policy && c.contribution_mode != cw::enhanced) || c.direct_split > 1 ||
+        (c.direct_split && (c.contribution_mode != cw::enhanced || c.mutation_steps ||
+                            c.suffix_context_low || c.suffix_context_high)) ||
         c.enhanced_history_cap == 0 ||
         c.enhanced_history_cap > fixed_confidence::default_temporal_cap ||
         (c.contribution_mode != cw::enhanced &&
@@ -315,7 +324,11 @@ inline uint area_neighbor_direction(constant AreaArguments &a, uint pixel, uint 
                         uint4(pose.offset_x, pose.offset_y, pose.reserved, result.pixel));
             return pixel; // Sticky failure forbids successful publication.
         }
-        return result.pixel;
+        return a.config->selective_reuse &&
+                       !rypath_selective::edge(a.selective_mask[pixel] != 0,
+                                               a.selective_mask[result.pixel] != 0)
+                   ? pixel
+                   : result.pixel;
     }
     if (a.config->stencil == aw::reciprocal16_stencil)
         return rypath_area_stencil::neighbor(pixel, a.config->width, a.config->height,
@@ -873,7 +886,7 @@ inline bool area_add_output(constant AreaArguments &a, uint pixel, AreaNumber sc
     a.raw_xyz[pixel] = sum;
     return true;
 }
-kernel void rypath_area_contract_v21(device aw::Contract *out [[buffer(0)]]) {
+kernel void rypath_area_contract_v24(device aw::Contract *out [[buffer(0)]]) {
     *out = {aw::contract,
             sizeof(aw::Config),
             sizeof(aw::History),
@@ -895,8 +908,32 @@ kernel void rypath_area_reset(constant AreaArguments &a [[buffer(1)]],
         atomic_store_explicit(&a.counters->accepted, 0u, memory_order_relaxed);
         atomic_store_explicit(&a.counters->reserved, 0u, memory_order_relaxed);
         a.counters->first_failure = aw::FirstFailure{};
+        atomic_store_explicit(&a.counters->selective_pair_pixels, 0u, memory_order_relaxed);
         (void)area_config(a, 0xffffffffu);
     }
+}
+inline bool area_selective_guide(constant AreaArguments &a, uint pixel) {
+    namespace em = rypath::enhanced_motion_wire;
+    const auto g = a.selective_geometry[pixel];
+    if (g.status != em::finite)
+        return false;
+    // Quarter coverage on finite geometry, plus primary silhouette/material/normal edges.
+    if (rypath_selective::fixed(rypath_selective::Mode::quarter, pixel % a.config->width,
+                                pixel / a.config->width, a.config->selective_tile_size))
+        return true;
+    const uint x = pixel % a.config->width, y = pixel / a.config->width;
+    const uint neighbors[4] = {x ? pixel - 1 : pixel, x + 1 < a.config->width ? pixel + 1 : pixel,
+                               y ? pixel - a.config->width : pixel,
+                               y + 1 < a.config->height ? pixel + a.config->width : pixel};
+    for (uint i = 0; i < 4; ++i) {
+        const auto n = a.selective_geometry[neighbors[i]];
+        if (n.status != em::finite || n.material != g.material ||
+            dot(float3(n.geometric_normal.x, n.geometric_normal.y, n.geometric_normal.z),
+                float3(g.geometric_normal.x, g.geometric_normal.y, g.geometric_normal.z)) < .9f ||
+            abs(n.distance - g.distance) > .1f * max(g.distance, 1e-6f))
+            return true;
+    }
+    return false;
 }
 kernel void rypath_area_prepare(constant wire::Parameters &p [[buffer(0)]],
                                 constant AreaArguments &a [[buffer(1)]],
@@ -914,6 +951,25 @@ kernel void rypath_area_prepare(constant wire::Parameters &p [[buffer(0)]],
         AREA_DETAIL(
             a, aw::invalid_config, 0, uint4(p.width, p.height, p.pixel_begin, p.pixel_count),
             uint4(a.config->width, a.config->height, a.config->pixel_count, p.sampler_kind));
+        return;
+    }
+    if (a.config->phase == aw::fresh && a.config->selective_reuse)
+        a.selective_mask[pixel] =
+            a.config->selective_reuse == 4
+                ? uint(area_selective_guide(a, pixel))
+                : uint(rypath_selective::fixed(rypath_selective::Mode(a.config->selective_reuse),
+                                               pixel % a.config->width, pixel / a.config->width,
+                                               a.config->selective_tile_size));
+    if (a.config->phase == aw::fresh && a.config->selective_reuse) {
+        const uint active = uint(a.selective_mask[pixel] != 0);
+        const uint count = simd_sum(active), prefix = simd_prefix_exclusive_sum(active);
+        if (active && prefix == 0)
+            atomic_fetch_add_explicit(&a.counters->reserved, count, memory_order_relaxed);
+    }
+    if (a.config->selective_reuse && a.config->phase != aw::fresh && !a.selective_mask[pixel]) {
+        a.replay[pixel] =
+            rypath_replay::fresh({pixel, p.sample_low, p.sample_high, p.seed_low, p.seed_high});
+        area_prepare_evaluation(a, pixel, cw::enhanced_null_slot, {ew::fresh_bank, pixel});
         return;
     }
     if (a.config->phase == aw::fresh) {
@@ -995,6 +1051,8 @@ kernel void rypath_area_cache_evaluation(constant AreaArguments &a [[buffer(1)]]
                                          uint pixel [[thread_position_in_grid]]) {
     if (pixel >= a.config->pixel_count || !area_config(a, pixel))
         return;
+    if (a.config->selective_reuse && !a.selective_mask[pixel])
+        return;
     if (!a.config->temporal_cache) {
         AREA_FAIL(a, aw::invalid_config);
         return;
@@ -1031,6 +1089,8 @@ kernel void rypath_area_cache_evaluation(constant AreaArguments &a [[buffer(1)]]
 kernel void rypath_area_merge(constant AreaArguments &a [[buffer(1)]],
                               uint pixel [[thread_position_in_grid]]) {
     if (pixel >= a.config->pixel_count || !area_config(a, pixel))
+        return;
+    if (a.config->selective_reuse && !a.selective_mask[pixel])
         return;
     if (a.config->phase == aw::mutation) {
         AREA_FAIL(a, aw::invalid_config);
@@ -1249,6 +1309,8 @@ inline void area_temporal_finish_body(constant AreaArguments &a, uint pixel,
                                       const thread Publication &publication) {
     if (pixel >= a.config->pixel_count || !area_config(a, pixel))
         return;
+    if (a.config->selective_reuse && !a.selective_mask[pixel])
+        return;
     const uint count = a.config->history_used ? 2u : 1u;
     if ((a.config->history_used && a.config->phase != aw::temporal) ||
         (!a.config->history_used && a.config->phase != aw::fresh)) {
@@ -1300,6 +1362,20 @@ kernel void rypath_area_temporal_finish_duplication_v1(constant wire::Parameters
                                                        uint pixel [[thread_position_in_grid]]) {
     area_temporal_finish_body(a, pixel, AreaDuplication{&d, &p});
 }
+// The residual belongs to this completed fresh trajectory/frame slot only.
+// Never store it in the selected reservoir or carry it into later frames.
+inline bool area_add_direct_residual(constant AreaArguments &a, uint pixel) {
+    if (!a.config->direct_split)
+        return true;
+    const auto d = a.raw_xyz[pixel], r = a.direct_residual[pixel];
+    const wire::Point value{d.x + r.x, d.y + r.y, d.z + r.z};
+    if (!all(isfinite(float3(value.x, value.y, value.z)))) {
+        AREA_FAIL(a, aw::invalid_value);
+        return false;
+    }
+    a.raw_xyz[pixel] = value;
+    return true;
+}
 // Diagnostic extraction of the ACTUAL Enhanced fresh local-selected atom.
 // No history/temporal/suffix publication or extra categorical draw occurs here.
 kernel void rypath_area_fresh_finalize_v1(constant AreaArguments &a [[buffer(1)]],
@@ -1322,15 +1398,26 @@ kernel void rypath_area_fresh_finalize_v1(constant AreaArguments &a [[buffer(1)]
     if (!area_weighted_xyz(a, pixel, Z, accumulator.xyz, area_T(accumulator), weighted))
         return;
     a.raw_xyz[pixel] = weighted;
+    area_add_direct_residual(a, pixel);
 }
 
 kernel void rypath_area_spatial_begin(constant AreaArguments &a [[buffer(1)]],
                                       uint pixel [[thread_position_in_grid]]) {
     if (pixel >= a.config->pixel_count || !area_config(a, pixel))
         return;
+    if (a.config->selective_reuse && !a.selective_mask[pixel])
+        return;
     if (a.config->phase != aw::spatial || a.config->candidate != 0) {
         AREA_FAIL(a, aw::invalid_config);
         return;
+    }
+    if (a.config->selective_reuse) {
+        const uint paired =
+            uint(area_neighbor_direction(a, pixel, a.config->forward_atlas) != pixel);
+        const uint count = simd_sum(paired), prefix = simd_prefix_exclusive_sum(paired);
+        if (paired && prefix == 0)
+            atomic_fetch_add_explicit(&a.counters->selective_pair_pixels, count,
+                                      memory_order_relaxed);
     }
     const auto center = a.temporal[pixel];
     if (!area_temporal_valid(a, pixel, center)) {
@@ -1346,6 +1433,11 @@ inline void area_finalize_body(constant AreaArguments &a, uint pixel,
         return;
     if (a.config->phase != aw::spatial_final || a.config->candidate != 0) {
         AREA_FAIL(a, aw::invalid_config);
+        return;
+    }
+    if (a.config->selective_reuse && !a.selective_mask[pixel]) {
+        a.raw_xyz[pixel] = a.independent_xyz[pixel];
+        a.history_destination[pixel] = aw::History{};
         return;
     }
     auto accumulator = a.accumulators[pixel];
@@ -1457,6 +1549,8 @@ inline void area_finalize_body(constant AreaArguments &a, uint pixel,
             return;
         a.raw_xyz[pixel] = weighted;
     }
+    if (!area_add_direct_residual(a, pixel))
+        return;
     // Output marginalization never changes the selected sample reused later.
     if (!publication.final(a, pixel, accumulator))
         return;

@@ -2,6 +2,7 @@
 #include "area_evaluation_context.hpp"
 #include "area_wire.h"
 #include "frame_qualification_identity.hpp"
+#include "frame_sampling_identity.hpp"
 #include "frame_session.hpp"
 #include "image_output.hpp"
 #include "pbrt_render.hpp"
@@ -113,12 +114,17 @@ struct Options {
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     ResourceProfile resource_profile = ResourceProfile::standard;
     SpatialVariancePolicy variance_policy = SpatialVariancePolicy::paired;
-    bool suffix_cache = true, compact_pairs = false, temporal_reprojection = false;
+    bool direct_split = false, compact_direct_residual = false, fresh_direct_collector = false,
+         suffix_cache = true, compact_pairs = false, temporal_reprojection = false;
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
+    bool progressive_raw_metrics = false;
     ComparisonMode comparison_mode = ComparisonMode::off;
     FrameSpatialMode spatial_mode = FrameSpatialMode::all;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;
+    rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
+    bool compact_selective = false;
+    std::uint32_t selective_tile_size = 1;
     std::vector<int> arms{-1, 0, 1, 2, 4};
     SpectralTransportSelection spectral_transport = SpectralTransportSelection::automatic;
     fs::path scene, output_dir;
@@ -198,8 +204,13 @@ const char *usage =
     "  --area-mutation-policy auto|legacy|spectral-refresh --area-stencil "
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
     "  [--area-path-domain summed|contribution|enhanced] [--area-contribution-replay full|prefix]\n"
+    "  [--selective-layout interleaved|blocks64 (default: interleaved)]\n"
+    "  [--selective-execution mixed|compact (default: mixed)]\n"
+    "  [--selective-reuse full|eighth|quarter|half|guide (Area arm only)]\n"
     "  [--area-reuse full|fresh (fresh requires --mutation-arms 0)]\n"
     "  [--area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)]\n"
+    "  [--area-direct-split off|on (reuse first-surface direct lighting)]\n"
+    "  [--area-direct-continuation canonical|compact|collector]\n"
     "  [--area-suffix-cache on|off] [--area-pair-compaction on|off]\n"
     "  [--area-temporal-reprojection off|dual] [--mutation-arms 0|0,1|0,1,2,4]\n"
     "  [--resource-profile standard|large] [--variance-policy paired|center|conservative]\n"
@@ -210,10 +221,12 @@ const char *usage =
     "initial-seed)]\n"
     "  [--compare-reconstruction on|off|horizons (same-frame signed filters and native MetalFX)]\n"
     "  [--area-output selected|conditional-mean (Area arms only; default: conditional-mean)]\n"
+    "  [--progressive-raw-metrics on|off (static camera, signed linear running mean)]\n"
     "  [--metric-region NAME,X0,Y0,X1,Y1 (repeatable, exclusive upper coordinates)]\n"
     "  [--first-evaluation-seed-index N (default: 0)]\n"
     "  [--motion-references anchors|every-pose (default: anchors)]\n"
     "  [--reference-spp 4096] [--reference-batches 8] [--motion-offset WORLD_X]\n"
+    "  [--metric-region NAME,X0,Y0,X1,Y1 (repeatable, exclusive upper coordinates)]\n"
     "Reference SPP must divide equally across at least two independent batches.\n"
     "Explicit native-resolution reconstruction; optional four-phase translation; one fresh "
     "sample/frame; readbacks excluded "
@@ -245,6 +258,17 @@ Options parse(int argc, char **argv) {
                     "Contribution replay must be full or prefix");
             o.contribution_replay =
                 value == "full" ? FrameContributionReplay::full : FrameContributionReplay::prefix;
+        } else if (key == "--progressive-raw-metrics") {
+            require(value == "on" || value == "off", "Progressive raw metrics must be on or off");
+            o.progressive_raw_metrics = value == "on";
+        } else if (key == "--area-direct-continuation") {
+            require(value == "canonical" || value == "compact" || value == "collector",
+                    "Area direct continuation must be canonical, compact or collector");
+            o.compact_direct_residual = value == "compact";
+            o.fresh_direct_collector = value == "collector";
+        } else if (key == "--area-direct-split") {
+            require(value == "off" || value == "on", "Area direct split must be off or on");
+            o.direct_split = value == "on";
         } else if (key == "--area-suffix-cache" || key == "--area-pair-compaction") {
             require(value == "on" || value == "off", "Area execution switches must be on or off");
             (key == "--area-suffix-cache" ? o.suffix_cache : o.compact_pairs) = value == "on";
@@ -252,6 +276,27 @@ Options parse(int argc, char **argv) {
             const auto policy = parse_frame_history_cap_policy(value);
             require(policy.has_value(), "Area history cap policy must be fixed or duplication");
             o.history_cap_policy = policy.value_or(FrameHistoryCapPolicy::fixed);
+        } else if (key == "--selective-layout") {
+            if (value != "interleaved" && value != "blocks64")
+                throw std::runtime_error("selective layout must be interleaved or blocks64");
+            o.selective_tile_size = value == "blocks64" ? 64u : 1u;
+        } else if (key == "--selective-execution") {
+            if (value != "mixed" && value != "compact")
+                throw std::runtime_error("selective execution must be mixed or compact");
+            o.compact_selective = value == "compact";
+        } else if (key == "--selective-reuse") {
+            if (value == "full")
+                o.selective_reuse = rypath_selective::Mode::full;
+            else if (value == "eighth")
+                o.selective_reuse = rypath_selective::Mode::eighth;
+            else if (value == "quarter")
+                o.selective_reuse = rypath_selective::Mode::quarter;
+            else if (value == "half")
+                o.selective_reuse = rypath_selective::Mode::half_coverage;
+            else if (value == "guide")
+                o.selective_reuse = rypath_selective::Mode::guide;
+            else
+                throw std::runtime_error("Invalid selective reuse policy");
         } else if (key == "--area-reuse") {
             require(value == "full" || value == "fresh", "Area reuse must be full or fresh");
             o.area_reuse = value == "fresh" ? FrameAreaReuse::fresh : FrameAreaReuse::full;
@@ -378,7 +423,32 @@ Options parse(int argc, char **argv) {
     for (const auto &r : o.regions)
         require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
                 "Metric region outside image");
+    require(!o.fresh_direct_collector ||
+                (o.direct_split && !o.compact_direct_residual && !o.compact_pairs &&
+                 !o.temporal_reprojection && o.selective_reuse == rypath_selective::Mode::full),
+            "Fresh direct collector requires full coverage, direct split, canonical residual, pair "
+            "compaction and reprojection off");
+    require(!o.compact_direct_residual || o.direct_split,
+            "Compact direct continuation requires direct split");
+    require(!o.direct_split ||
+                (o.area_path_domain == FrameAreaPathDomain::enhanced &&
+                 o.contribution_replay == FrameContributionReplay::prefix && !o.suffix_cache &&
+                 !o.temporal_reprojection && o.history_cap_policy == FrameHistoryCapPolicy::fixed &&
+                 o.arms == std::vector<int>{-1, 0}),
+            "Direct split requires Enhanced prefix replay, zero mutations, fixed history and "
+            "suffix cache and reprojection disabled");
     require(!o.scene.empty() && !o.output_dir.empty(), "--scene and --output-dir are required");
+    require(o.selective_tile_size == 1 || o.selective_reuse != rypath_selective::Mode::full,
+            "selective layout requires a selective mask");
+    require(!o.compact_selective || o.selective_reuse != rypath_selective::Mode::full,
+            "compact selective execution requires a selective mask");
+    require(o.selective_reuse == rypath_selective::Mode::full ||
+                (o.area_path_domain == FrameAreaPathDomain::enhanced &&
+                 o.area_reuse == FrameAreaReuse::full && o.arms == std::vector<int>{-1, 0} &&
+                 o.spatial_mode == FrameSpatialMode::shared &&
+                 o.area_stencil == FrameAreaStencil::paired_gaussian16 && !o.compact_pairs &&
+                 !o.temporal_reprojection && o.history_cap_policy == FrameHistoryCapPolicy::fixed),
+            "selective reuse requires Enhanced full one-map paired Area and --mutation-arms 0");
     require(o.area_reuse != FrameAreaReuse::fresh ||
                 (o.area_path_domain == FrameAreaPathDomain::enhanced &&
                  o.arms == std::vector<int>{-1, 0} && o.spatial_mode == FrameSpatialMode::all &&
@@ -406,6 +476,9 @@ Options parse(int argc, char **argv) {
     require(o.comparison_mode == ComparisonMode::off ||
                 o.reconstruction == ReconstructionMode::temporal,
             "Same-frame comparison requires temporal as the primary reconstruction");
+    for (const auto &r : o.regions)
+        require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
+                "Metric region outside image");
     require(o.width <= reconstruction_dimension_limit && o.height <= reconstruction_dimension_limit,
             "Qualification dimensions exceed 16384");
     require(o.frames <= 1000000 && o.seeds <= 4096 && o.reference_spp <= 100000000 &&
@@ -421,8 +494,12 @@ Options parse(int argc, char **argv) {
     // A conservative pose bound is checked before scene loading or GPU work.
     const std::uint64_t extra_poses =
         o.every_pose_references && o.motion_offset ? o.frames / 4 - 1 : 0;
+    require(!o.progressive_raw_metrics || !o.motion_offset,
+            "Progressive raw metrics require a static camera");
+    const auto extra_bytes = o.progressive_raw_metrics ? sizeof(RGB) : 0;
     const auto pixels = std::uint64_t(o.width) * o.height;
-    require(pixels * ((o.motion_offset ? 320u : 192u) + 72 * extra_poses) <= (1ull << 30),
+    require(pixels * (extra_bytes + (o.motion_offset ? 320u : 192u) + 72 * extra_poses) <=
+                (1ull << 30),
             "Qualification per-pose reference workspace exceeds 1 GiB");
     (void)additional_reference_export_bound(o); // Checked arithmetic before output reservation.
     // Bound this driver's simultaneously retained CPU means, variance, and captures.
@@ -825,7 +902,19 @@ Image reconstructed_rgb(const ReconstructionCapture &capture, std::uint64_t pixe
 using Metadata = std::vector<std::pair<std::string, std::string>>;
 Metadata metadata(const Options &o, const std::string &source, std::string kind, std::string seed,
                   std::string arm, std::uint64_t sample = 0) {
+    const bool area = arm.starts_with("area-");
+    const bool split = o.direct_split && area;
     return {{"rypath.qual.kind", std::move(kind)},
+            {"rypath.area.direct_split", split ? "true" : "false"},
+            {"rypath.area.direct_split_law", split ? "1" : "0"},
+            {"rypath.area.direct_continuation",
+             rypath::frame_direct_continuation_name(split && o.compact_direct_residual,
+                                                    split && o.fresh_direct_collector)},
+            {"rypath.area.fresh_direct_collector",
+             split && o.fresh_direct_collector ? "true" : "false"},
+            {"rypath.area.direct_collector_law", split && o.fresh_direct_collector ? "1" : "0"},
+            {"rypath.area.direct_collector_state_bytes",
+             split && o.fresh_direct_collector ? "48" : "0"},
             {"rypath.qual.seed", std::move(seed)},
             {"rypath.qual.arm", std::move(arm)},
             {"rypath.frame.sample", std::to_string(sample)},
@@ -834,6 +923,11 @@ Metadata metadata(const Options &o, const std::string &source, std::string kind,
             {"rypath.frame.intersections", "native"},
             {"rypath.frame.footprint_samples", "1"},
             {"rypath.frame.source_identity", source},
+            {"rypath.frame.sampling_source_identity",
+             frame_benchmark::sampling_source_identity(
+                 source, false, false, area ? rypath_selective::name(o.selective_reuse) : "full",
+                 split, split && o.compact_direct_residual, area ? o.selective_tile_size : 1,
+                 split && o.fresh_direct_collector)},
             {"rypath.frame.source", o.scene.string()},
             {"rypath.frame.build", RYPATH_BUILD_DESCRIPTION},
             {"rypath.qual.reconstruction", reconstruction_name(o.reconstruction)},
@@ -989,6 +1083,67 @@ void metric_json(std::ostream &out, const Metric &metric) {
         << ",\"signed_channel_mean\":";
     rgb_json(out, metric.signed_channel_mean);
     out << '}';
+}
+// Fixed cohorts are derived before transport and shared by PT/control/candidate.
+// A two-pixel Chebyshev band surrounds mask transitions; frame outside is ignored.
+using Population = std::pair<std::string, std::vector<std::size_t>>;
+std::vector<Population> selective_populations(const Options &o) {
+    if (o.selective_reuse == rypath_selective::Mode::full ||
+        o.selective_reuse == rypath_selective::Mode::guide)
+        return {};
+    std::vector<Population> result{{"area-domain", {}},   {"pt-domain", {}},
+                                   {"area-boundary", {}}, {"area-interior", {}},
+                                   {"pt-boundary", {}},   {"pt-interior", {}}};
+    const auto active = [&](int x, int y) {
+        return rypath_selective::fixed(o.selective_reuse, unsigned(x), unsigned(y),
+                                       o.selective_tile_size);
+    };
+    for (int y = 0; y < int(o.height); ++y)
+        for (int x = 0; x < int(o.width); ++x) {
+            const bool selected = active(x, y);
+            bool boundary = false;
+            for (int dy = -2; dy <= 2 && !boundary; ++dy)
+                for (int dx = -2; dx <= 2; ++dx)
+                    if (x + dx >= 0 && x + dx < int(o.width) && y + dy >= 0 &&
+                        y + dy < int(o.height) && active(x + dx, y + dy) != selected) {
+                        boundary = true;
+                        break;
+                    }
+            const auto pixel = std::size_t(y) * o.width + unsigned(x);
+            result[selected ? 0 : 1].second.push_back(pixel);
+            result[selected ? (boundary ? 2 : 3) : (boundary ? 4 : 5)].second.push_back(pixel);
+        }
+    return result;
+}
+struct PopulationImages {
+    const Image &raw, &reconstructed, &reference;
+};
+void selective_population_json(std::ostream &out, const PopulationImages &images,
+                               const std::vector<Population> &populations) {
+    out << "{\"boundary_radius_pixels\":2,\"boundary_metric\":\"Chebyshev; raster outside "
+           "ignored\",\"regions\":{";
+    bool first = true;
+    for (const auto &[name, indices] : populations) {
+        out << (first ? "" : ",") << quote(name) << ":{\"pixels\":" << indices.size();
+        first = false;
+        if (!indices.empty()) {
+            Image raw, reconstructed, reference;
+            raw.reserve(indices.size());
+            reconstructed.reserve(indices.size());
+            reference.reserve(indices.size());
+            for (auto i : indices) {
+                raw.push_back(images.raw[i]);
+                reconstructed.push_back(images.reconstructed[i]);
+                reference.push_back(images.reference[i]);
+            }
+            out << ",\"raw\":";
+            metric_json(out, metric(raw, reference));
+            out << ",\"reconstructed\":";
+            metric_json(out, metric(reconstructed, reference));
+        }
+        out << '}';
+    }
+    out << "}}";
 }
 
 void write_counters(std::ostream &out, const ReconstructionCounters &c) {
@@ -1198,9 +1353,15 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                                       ? FrameAreaDuplication::initial_seed
                                       : FrameAreaDuplication::off;
         config.enhanced_suffix_cache = o.suffix_cache;
+        config.enhanced_direct_split = o.direct_split;
+        config.compact_direct_residual = o.compact_direct_residual;
+        config.fresh_direct_collector = o.fresh_direct_collector;
         config.compact_enhanced_pairs = o.compact_pairs;
         config.spatial_mode = o.spatial_mode;
         config.area_reuse = o.area_reuse;
+        config.selective_reuse = o.selective_reuse;
+        config.compact_selective = o.compact_selective;
+        config.selective_tile_size = o.selective_tile_size;
         config.enhanced_temporal_reprojection = o.temporal_reprojection;
     }
     aggregate.history_cap_policy = config.history_cap_policy;
@@ -1210,6 +1371,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
             ? frame_temporal_reuse_cap(config.estimator, config.area_reuse,
                                        config.enhanced_history_cap)
             : 0;
+    const auto populations = selective_populations(o);
     auto renderer = session(scene.value, config, device);
     aggregate.session_startup = elapsed(startup);
     std::string atlas_digest; // Freeze the first validated immutable asset identity.
@@ -1240,6 +1402,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
         if (filter.config.mode == ReconstructionMode::temporal)
             filter.config.spatial_variance_policy = o.variance_policy;
     const auto pixels = std::uint64_t(o.width) * o.height;
+    Image progressive(o.progressive_raw_metrics ? pixels : 0);
     const unsigned excluded = o.frames > 4 ? 4 : 0;
     for (std::uint32_t sample = 0; sample < o.frames; ++sample) {
         const auto start = Clock::now();
@@ -1342,6 +1505,16 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                  << ",\"pipeline_gpu_seconds\":" << optional_number(pipeline_gpu)
                  << ",\"startup_gpu_probe_unmeasured\":" << (creation ? "true" : "false")
                  << ",\"completed_samples\":" << raw_info->completed_samples
+                 << ",\"area_direct_split\":"
+                 << (raw_info->enhanced_direct_split ? "true" : "false")
+                 << ",\"area_direct_continuation\":"
+                 << quote(rypath::frame_direct_continuation_name(raw_info->compact_direct_residual,
+                                                                 raw_info->fresh_direct_collector))
+                 << ",\"fresh_direct_collector\":"
+                 << (raw_info->fresh_direct_collector ? "true" : "false")
+                 << ",\"direct_collector_law\":" << raw_info->direct_collector_law
+                 << ",\"direct_collector_state_bytes\":" << raw_info->direct_collector_state_bytes
+                 << ",\"direct_residual_paths\":" << raw_info->direct_residual_paths
                  << ",\"fresh_candidates\":" << raw_info->fresh_candidates
                  << ",\"completed_evaluations\":" << raw_info->completed_evaluations
                  << ",\"cached_evaluations\":" << raw_info->cached_evaluations
@@ -1350,7 +1523,28 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                  << ",\"enhanced_pair_compaction\":"
                  << (raw_info->enhanced_pair_compaction ? "true" : "false")
                  << ",\"requested_area_reuse\":" << quote(frame_area_reuse_name(o.area_reuse))
+                 << ",\"requested_selective_layout\":"
+                 << quote(rypath_selective::layout_name(o.selective_tile_size))
+                 << ",\"requested_selective_execution\":"
+                 << quote(o.compact_selective ? "compact" : "mixed")
+                 << ",\"requested_selective_reuse\":"
+                 << quote(rypath_selective::name(o.selective_reuse))
                  << ",\"area_reuse\":" << quote(frame_area_reuse_name(raw_info->area_reuse))
+                 << ",\"selective_reuse\":"
+                 << quote(rypath_selective::name(raw_info->selective_reuse))
+                 << ",\"selective_layout\":"
+                 << quote(rypath_selective::layout_name(raw_info->selective_tile_size))
+                 << ",\"selective_execution\":"
+                 << quote(raw_info->compact_selective ? "compact" : "mixed")
+                 << ",\"selective_pt_paths\":" << raw_info->selective_pt_paths
+                 << ",\"selective_area_paths\":" << raw_info->selective_area_paths
+                 << ",\"selective_area_pixels\":" << raw_info->selective_area_pixels
+                 << ",\"selective_pair_pixels\":" << raw_info->selective_pair_pixels
+                 << ",\"sampling_source_identity\":"
+                 << quote(frame_benchmark::sampling_source_identity(
+                        source_id, false, false, rypath_selective::name(raw_info->selective_reuse),
+                        raw_info->enhanced_direct_split, raw_info->compact_direct_residual,
+                        raw_info->selective_tile_size, raw_info->fresh_direct_collector))
                  << ",\"requested_area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(o.spatial_mode)) << ",\"area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(raw_info->spatial_mode))
@@ -1448,11 +1642,29 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
             else
                 line << "null";
             const Image *truth = truth_reference ? &truth_reference->mean : nullptr;
+            if (o.progressive_raw_metrics) {
+                require(truth, "Missing static progressive reference");
+                for (std::size_t i = 0; i < progressive.size(); ++i)
+                    for (unsigned c = 0; c < 3; ++c)
+                        progressive[i][c] +=
+                            (raw_image[i][c] - progressive[i][c]) / (double(sample) + 1);
+                line << ",\"progressive_raw_physical\":";
+                metric_json(line, metric(progressive, *truth));
+                write_regions(line, o, "progressive_raw_regions", progressive, truth);
+            }
             write_regions(line, o, "raw_regions", raw_image, truth);
             write_regions(line, o, "reconstructed_regions", denoised, truth);
             if (o.comparison_mode != ComparisonMode::off) {
                 compare_filters(line, comparison, *raw, *raw_info, truth, o, output, aggregate.arm,
                                 source_id, seed_index, sample);
+            }
+            if (truth_reference && !populations.empty()) {
+                line << ",\"selective_populations\":";
+                selective_population_json(line,
+                                          {.raw = raw_image,
+                                           .reconstructed = denoised,
+                                           .reference = truth_reference->mean},
+                                          populations);
             }
             line << "}\n";
             if (sample >= excluded) {
@@ -1519,6 +1731,17 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                                             frame_area_reuse_name(raw_info->area_reuse));
                     attributes.emplace_back("rypath.area.requested_spatial_mode",
                                             frame_spatial_mode_name(o.spatial_mode));
+                    attributes.emplace_back(
+                        "rypath.area.selective_layout",
+                        rypath_selective::layout_name(raw_info->selective_tile_size));
+                    attributes.emplace_back("rypath.area.selective_execution",
+                                            raw_info->compact_selective ? "compact" : "mixed");
+                    attributes.emplace_back("rypath.area.selective_reuse",
+                                            rypath_selective::name(raw_info->selective_reuse));
+                    attributes.emplace_back("rypath.area.selective_area_pixels",
+                                            std::to_string(raw_info->selective_area_pixels));
+                    attributes.emplace_back("rypath.area.selective_pair_pixels",
+                                            std::to_string(raw_info->selective_pair_pixels));
                     attributes.emplace_back("rypath.area.spatial_mode",
                                             frame_spatial_mode_name(raw_info->spatial_mode));
                     attributes.emplace_back("rypath.area.stochastic_forward_atlas",
@@ -1659,11 +1882,21 @@ std::string settings_json(const Options &o) {
         << quote(frame_area_path_domain_name(o.area_path_domain))
         << ",\"requested_area_contribution_replay\":"
         << quote(frame_contribution_replay_name(o.contribution_replay))
+        << ",\"progressive_raw_metrics\":" << (o.progressive_raw_metrics ? "true" : "false")
+        << ",\"requested_fresh_direct_collector\":" << (o.fresh_direct_collector ? "true" : "false")
+        << ",\"requested_area_direct_split\":" << (o.direct_split ? "true" : "false")
+        << ",\"requested_area_direct_continuation\":"
+        << quote(rypath::frame_direct_continuation_name(o.compact_direct_residual,
+                                                        o.fresh_direct_collector))
         << ",\"requested_area_suffix_cache\":" << (o.suffix_cache ? "true" : "false")
         << ",\"requested_area_pair_compaction\":" << (o.compact_pairs ? "true" : "false")
         << ",\"requested_area_temporal_reprojection\":"
         << quote(o.temporal_reprojection ? "dual" : "off")
         << ",\"requested_area_reuse\":" << quote(frame_area_reuse_name(o.area_reuse))
+        << ",\"requested_selective_layout\":"
+        << quote(rypath_selective::layout_name(o.selective_tile_size))
+        << ",\"requested_selective_execution\":" << quote(o.compact_selective ? "compact" : "mixed")
+        << ",\"requested_selective_reuse\":" << quote(rypath_selective::name(o.selective_reuse))
         << ",\"requested_area_spatial_mode\":" << quote(frame_spatial_mode_name(o.spatial_mode))
         << ",\"requested_area_stencil\":" << quote(frame_area_stencil_name(o.area_stencil))
         << ",\"requested_area_mutation_policy\":"

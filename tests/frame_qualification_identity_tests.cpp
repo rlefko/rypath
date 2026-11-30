@@ -87,6 +87,53 @@ void history_cap_controls() {
     f.history_cap_policy = c.history_cap_policy;
     check(!valid_frame_qualification_identity(c, f, 6), "invalid cap policy rejected");
 }
+void direct_split_identity_controls() {
+    auto c = config();
+    auto f = enhanced();
+    c.enhanced_direct_split = true;
+    c.mutation_steps = 0;
+    c.enhanced_suffix_cache = false;
+    f.mutation_attempts = 0;
+    f.logical_evaluations = f.completed_evaluations = 30;
+    f.analytic_null_evaluations = 0;
+    f.enhanced_suffix_cache = false;
+    check(!valid_frame_qualification_identity(c, f, 6), "Ignored direct split rejected");
+    f.enhanced_direct_split = true;
+    f.direct_residual_paths = 6;
+    check(valid_frame_qualification_identity(c, f, 6), "Direct split identity accepted");
+    c.compact_direct_residual = true;
+    check(!valid_frame_qualification_identity(c, f, 6), "Ignored compact continuation rejected");
+    f.compact_direct_residual = true;
+    check(valid_frame_qualification_identity(c, f, 6), "Compact continuation identity accepted");
+    c.compact_direct_residual = f.compact_direct_residual = false;
+    c.fresh_direct_collector = true;
+    check(!valid_frame_qualification_identity(c, f, 6), "Missing collector receipt rejected");
+    f.fresh_direct_collector = true;
+    f.direct_collector_law = 1;
+    f.direct_collector_state_bytes = 48;
+    check(valid_frame_qualification_identity(c, f, 6), "Collector law/state identity accepted");
+    f.direct_collector_state_bytes = 292;
+    check(!valid_frame_qualification_identity(c, f, 6), "Generic fresh sidecar rejected");
+    f.direct_collector_state_bytes = 48;
+    f.direct_residual_paths = 12;
+    check(!valid_frame_qualification_identity(c, f, 6), "Second residual trajectory rejected");
+    f.direct_residual_paths = 0;
+    check(!valid_frame_qualification_identity(c, f, 6), "Missing residual rejected");
+    f.direct_residual_paths = 6;
+    c.selective_reuse = f.selective_reuse = rypath_selective::Mode::eighth;
+    f.selective_area_pixels = 2;
+    f.direct_residual_paths = 2;
+    check(!valid_frame_qualification_identity(c, f, 6), "Selective ordinary collector rejected");
+    c.fresh_direct_collector = f.fresh_direct_collector = false;
+    f.direct_collector_law = f.direct_collector_state_bytes = 0;
+    c.compact_direct_residual = f.compact_direct_residual = true;
+    check(valid_frame_qualification_identity(c, f, 6), "Compact selective residual count accepted");
+    f.direct_residual_paths = 6;
+    check(!valid_frame_qualification_identity(c, f, 6), "Inactive residual count rejected");
+    f.direct_residual_paths = 2;
+    c.mutation_steps = 1;
+    check(!valid_frame_qualification_identity(c, f, 6), "Direct mutation rejected");
+}
 void fresh_controls() {
     auto c = config();
     c.area_reuse = FrameAreaReuse::fresh;
@@ -335,6 +382,7 @@ void atlas() {
 int main() {
     try {
         history_cap_controls();
+        direct_split_identity_controls();
         fresh_controls();
         controls();
         legacy_and_independent();

@@ -80,6 +80,17 @@ at 534.7164. The sparse diagnostic reproduced the normal adaptive endpoint
 bit for bit at all seven inspected pixels. Spatial duplication and temporal
 persistence are different properties of this sample.
 
+A diagnostic replay on the M4 Max recovered the same 580-byte owned record
+for the stone's initial path, instrumenting the original transport revision.
+The primary coated diffuse event kept the 581.40 nm hero lane. A dielectric
+reflection and two delta transmissions then reached finite emitter 0. At that
+endpoint the surviving path throughput was 3.80757 and emitted radiance was
+7.69342. Their product, 29.29325, equals the recorded spectral emission term.
+The selected E4 contribution had XYZ (1902.651, 1759.536, 3.295) before
+reconstruction. The large signal appeared at fresh discovery and persisted
+through temporal ownership. Independent sessions are needed to estimate how
+often this event occurs and its effect on the image mean.
+
 A second native seed (61003) measured raw MSE of 2.1221 with the fixed cap
 and 2.4973 with the duplication cap. Denoised MSE changed from 0.4404 to
 0.4485. The brightest reconstructed channel was about 828 in both images.

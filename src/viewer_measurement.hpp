@@ -173,7 +173,15 @@ inline std::string measurement_report(const Options &o,
         << ",\"frame_scheduling\":" << json_string(o.completion_wakeup ? "completion" : "timer")
         << ",\"device\":" << json_string(device) << ",\"os\":" << json_string(os)
         << ",\"mutations\":" << (o.estimator == FrameEstimator::area_replay ? o.mutation_steps : 0)
+        << ",\"requested_direct_continuation\":"
+        << json_string(rypath::frame_direct_continuation_name(o.compact_direct_residual,
+                                                              o.fresh_direct_collector))
+        << ",\"requested_fresh_direct_collector\":" << (o.fresh_direct_collector ? "true" : "false")
         << ",\"area_path_domain\":" << json_string(frame_area_path_domain_name(o.area_path_domain))
+        << ",\"selective_reuse\":" << json_string(rypath_selective::name(o.selective_reuse))
+        << ",\"selective_execution\":" << json_string(o.compact_selective ? "compact" : "mixed")
+        << ",\"selective_layout\":"
+        << json_string(rypath_selective::layout_name(o.selective_tile_size))
         << ",\"spatial_mode\":" << json_string(frame_spatial_mode_name(o.spatial_mode))
         << ",\"history_cap_policy\":"
         << json_string(frame_history_cap_policy_name(o.history_cap_policy))
@@ -268,6 +276,25 @@ inline std::string measurement_report(const Options &o,
         vector("camera_origin", f.camera_origin);
         vector("camera_forward", f.camera_forward);
         vector("camera_up", f.camera_up);
+        out << ",\"selective_reuse\":"
+            << json_string(rypath_selective::name(f.effective.selective_reuse))
+            << ",\"selective_execution\":"
+            << json_string(f.effective.compact_selective ? "compact" : "mixed")
+            << ",\"selective_layout\":"
+            << json_string(rypath_selective::layout_name(f.effective.selective_tile_size))
+            << ",\"selective_area_pixels\":" << f.effective.selective_area_pixels
+            << ",\"selective_pair_pixels\":" << f.effective.selective_pair_pixels
+            << ",\"selective_pt_paths\":" << f.effective.selective_pt_paths
+            << ",\"selective_area_paths\":" << f.effective.selective_area_paths
+            << ",\"area_direct_split\":" << (f.effective.enhanced_direct_split ? "true" : "false")
+            << ",\"direct_continuation\":"
+            << json_string(rypath::frame_direct_continuation_name(
+                   f.effective.compact_direct_residual, f.effective.fresh_direct_collector))
+            << ",\"fresh_direct_collector\":"
+            << (f.effective.fresh_direct_collector ? "true" : "false")
+            << ",\"direct_collector_law\":" << f.effective.direct_collector_law
+            << ",\"direct_collector_state_bytes\":" << f.effective.direct_collector_state_bytes
+            << ",\"direct_residual_paths\":" << f.effective.direct_residual_paths;
         out << ",\"effective_area_stencil\":"
             << json_string(frame_area_stencil_name(f.effective.area_stencil))
             << ",\"effective_mutation_policy\":"

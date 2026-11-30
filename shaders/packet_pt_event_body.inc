@@ -563,9 +563,12 @@
         }
         incoming = ray(origin, wi);
 #if RYPATH_PACKET_EVENT_ENHANCED
-        const auto candidate_status = hybrid_runtime::candidate(
-            r, state, current, material, context, previous_density, incoming_generation_q,
-            continuation.pdf, wi, incoming, sink, hybrid_pending);
+        const auto candidate_status =
+            sink.direct_split()
+                ? hybrid_geometry::Status::ok
+                : hybrid_runtime::candidate(r, state, current, material, context, previous_density,
+                                              incoming_generation_q, continuation.pdf, wi, incoming,
+                                              sink, hybrid_pending);
         if (candidate_status != hybrid_geometry::Status::ok) {
             sample.status = wire::invalid_arithmetic;
             break;
@@ -668,6 +671,20 @@
             // full-replay oracle never take this early stop.
             if (sink.stop_after(count - 2u))
                 state.complete = true;
+#elif defined(RYPATH_PACKET_EVENT_DIRECT_FRESH)
+            const auto endpoint = hero_endpoint(r, sample, lambda, pt, previous, before, count, previous_density);
+            if (count == 3u) sink.add(2u, endpoint, lambda);
+            else state.radiance += endpoint;
+            if (sample.status == wire::success && count < capacity && direct_allowed) {
+                if (count == 2u) {
+                    const auto direct = hero_direct_enhanced(r, sample, lambda, index, pt, previous,
+                                                             count, direct_beta, direct_density, replay, sink);
+                    if (sample.status == wire::success) sink.add(1u, direct, lambda);
+                } else {
+                    state.radiance += hero_direct(r, sample, lambda, index, pt, previous, count,
+                                                  direct_beta, direct_density, replay);
+                }
+            }
 #else
             state.radiance +=
                 hero_endpoint(r, sample, lambda, pt, previous, before, count, previous_density);

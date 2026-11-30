@@ -135,7 +135,120 @@ void enhanced_configuration() {
                     viewer::frame_configuration(chosen).spatial_mode)) == mode,
                 "All spatial modes reach native viewer configuration");
     }
+    const auto direct = viewer::frame_configuration(accepted(
+        {"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain", "enhanced",
+         "--area-contribution-replay", "prefix", "--mutations", "0", "--area-direct-split", "on"}));
+    require(direct.enhanced_direct_split && !direct.enhanced_suffix_cache,
+            "Viewer uses the direct domain and its bounded replay contract");
+    const auto selective_direct = viewer::frame_configuration(
+        accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                  "enhanced", "--area-contribution-replay", "prefix", "--area-stencil",
+                  "paired-gaussian16", "--area-spatial-mode", "stochastic-shared", "--mutations",
+                  "0", "--selective-reuse", "eighth", "--area-direct-split", "on"}));
+    require(selective_direct.enhanced_direct_split &&
+                selective_direct.selective_reuse == rypath_selective::Mode::eighth,
+            "Viewer combines direct and selective domains");
+    auto compact_options = accepted({"--scene",
+                                     "fixture.pbrt",
+                                     "--estimator",
+                                     "area-replay",
+                                     "--area-path-domain",
+                                     "enhanced",
+                                     "--area-contribution-replay",
+                                     "prefix",
+                                     "--mutations",
+                                     "0",
+                                     "--area-direct-split",
+                                     "on",
+                                     "--area-direct-continuation",
+                                     "compact",
+                                     "--selective-reuse",
+                                     "eighth",
+                                     "--area-stencil",
+                                     "paired-gaussian16",
+                                     "--area-spatial-mode",
+                                     "stochastic-shared"});
+    compact_options.compact_selective = true;
+    compact_options.selective_tile_size = 64;
+    const auto combined = viewer::frame_configuration(compact_options);
+    require(combined.compact_selective && combined.selective_tile_size == 64 &&
+                combined.compact_direct_residual && combined.enhanced_direct_split,
+            "Viewer retains both compact execution policies and mask layout");
+    const auto pure_selective = viewer::frame_configuration(accepted({"--scene",
+                                                                      "fixture.pbrt",
+                                                                      "--estimator",
+                                                                      "area-replay",
+                                                                      "--area-path-domain",
+                                                                      "enhanced",
+                                                                      "--area-contribution-replay",
+                                                                      "prefix",
+                                                                      "--mutations",
+                                                                      "0",
+                                                                      "--area-stencil",
+                                                                      "paired-gaussian16",
+                                                                      "--area-spatial-mode",
+                                                                      "stochastic-shared",
+                                                                      "--selective-reuse",
+                                                                      "eighth",
+                                                                      "--selective-execution",
+                                                                      "compact",
+                                                                      "--selective-layout",
+                                                                      "blocks64"}));
+    require(pure_selective.compact_selective && pure_selective.selective_tile_size == 64 &&
+                !pure_selective.enhanced_direct_split,
+            "Viewer parser routes pure compact selective execution");
+    rejected({"--demo", "--selective-execution", "compact"}, "Compact needs selective mask");
+    rejected({"--demo", "--selective-layout", "blocks64"}, "Layout needs selective mask");
+    rejected({"--demo", "--selective-execution", "fast"}, "Invalid selective execution");
+    rejected({"--demo", "--selective-layout", "blocks16"}, "Invalid selective layout");
+    require(viewer::frame_configuration(compact_options).compact_direct_residual,
+            "Viewer exposes combined compact continuation");
+    const auto collector = viewer::frame_configuration(
+        accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                  "enhanced", "--area-contribution-replay", "prefix", "--mutations", "0",
+                  "--area-direct-split", "on", "--area-direct-continuation", "collector"}));
+    require(collector.fresh_direct_collector && collector.enhanced_direct_split &&
+                !collector.compact_direct_residual && !collector.compact_enhanced_pairs &&
+                collector.selective_reuse == rypath_selective::Mode::full,
+            "Viewer exposes the full-coverage ordinary-path direct collector");
+    rejected({"--demo", "--area-direct-continuation", "collector"}, "Collector needs direct split");
+    rejected({"--scene",
+              "fixture.pbrt",
+              "--estimator",
+              "area-replay",
+              "--area-path-domain",
+              "enhanced",
+              "--area-contribution-replay",
+              "prefix",
+              "--mutations",
+              "0",
+              "--area-direct-split",
+              "on",
+              "--area-direct-continuation",
+              "collector",
+              "--selective-reuse",
+              "eighth",
+              "--area-stencil",
+              "paired-gaussian16",
+              "--area-spatial-mode",
+              "stochastic-shared"},
+             "Collector rejects selective coverage");
+    rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+              "enhanced", "--area-contribution-replay", "prefix", "--mutations", "0",
+              "--area-direct-split", "on", "--area-direct-continuation", "collector",
+              "--area-temporal-reprojection", "dual"},
+             "Collector rejects reprojection");
+    rejected({"--demo", "--area-direct-continuation", "compact"}, "Compact needs direct split");
+    rejected({"--demo", "--area-direct-continuation", "fast"}, "Invalid continuation");
+    require(!direct.compact_direct_residual, "Canonical continuation remains default");
+    rejected({"--demo", "--selective-reuse", "guide"}, "Guide selection needs Enhanced");
+    rejected({"--demo", "--area-direct-split", "on"}, "Direct split needs Enhanced prefix");
+    rejected({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+              "enhanced", "--area-contribution-replay", "prefix", "--area-direct-split", "on"},
+             "Direct split needs zero mutations");
     const auto defaults = viewer::frame_configuration(accepted({"--demo"}));
+    require(!defaults.enhanced_direct_split && defaults.enhanced_suffix_cache,
+            "Viewer keeps standard suffix and estimator defaults");
     require(defaults.area_path_domain == FrameAreaPathDomain::summed &&
                 defaults.contribution_replay == FrameContributionReplay::full &&
                 defaults.spatial_mode == FrameSpatialMode::all &&
@@ -367,6 +480,10 @@ void measurement_contracts() {
         {2, .3, .1, "static", false},   {3, .4, .1, "rotation", false},
         {4, .5, .1, "rotation", false}, {5, .6, .1, "rotation", false},
         {6, .7, .1, "rotation", false}};
+    frames[0].effective.enhanced_direct_split = true;
+    frames[0].effective.fresh_direct_collector = true;
+    frames[0].effective.direct_collector_law = 1;
+    frames[0].effective.direct_collector_state_bytes = 48;
     frames[0].effective.coherent_film_jitter = true;
     frames[0].effective.film_jitter = {.25f, -.375f};
     frames[0].effective.gpu_time_valid = true;
@@ -376,6 +493,9 @@ void measurement_contracts() {
         {0, .1, 1, true}, {1, .2, 2, true}, {1, .25, 2.5, true}, {2, .3, 3, true},
         {3, .4, 4, true}, {4, .5, 0, true}, {5, .6, 0, false}};
     const auto report = viewer::measurement_report(o, frames, drawables, "complete", 7);
+    require(report.find("\"fresh_direct_collector\":true,\"direct_collector_law\":1,\"direct_"
+                        "collector_state_bytes\":48") != std::string::npos,
+            "Viewer measurement records effective collector law and state bytes");
     require(report.find("\"film_jitter_requested\":\"independent\"") != std::string::npos &&
                 report.find("\"coherent_film_jitter\":true,\"film_jitter\":[0.25,-0.375]") !=
                     std::string::npos,

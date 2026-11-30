@@ -47,10 +47,23 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
                       duplication != FrameAreaDuplication::initial_seed)) ||
         (!area && duplication != FrameAreaDuplication::off) || f.duplication.mode != duplication)
         return fail("Qualification history cap policy/duplication identity mismatch");
+    if (!rypath_selective::valid_tile(c.selective_tile_size) ||
+        f.selective_tile_size != c.selective_tile_size ||
+        f.compact_selective != c.compact_selective ||
+        (c.compact_selective &&
+         (std::uint64_t(f.selective_pt_paths) + f.selective_area_paths != n ||
+          f.selective_area_paths != f.selective_area_pixels)))
+        return fail("Qualification selective fresh route accounting mismatch");
+    if (!rypath_selective::valid(c.selective_reuse) || f.selective_reuse != c.selective_reuse ||
+        f.selective_area_pixels > n || f.selective_pair_pixels > f.selective_area_pixels ||
+        (f.selective_pair_pixels & 1u))
+        return fail("Qualification selective routing/count mismatch");
     const bool suffix = enhanced && c.contribution_replay == FrameContributionReplay::prefix &&
                         c.enhanced_suffix_cache && c.area_reuse == FrameAreaReuse::full;
     const bool compact = enhanced && wavefront && c.compact_enhanced_pairs;
-    const bool motion = enhanced && wavefront && c.enhanced_temporal_reprojection;
+    const bool motion =
+        enhanced && wavefront &&
+        (c.enhanced_temporal_reprojection || c.selective_reuse == rypath_selective::Mode::guide);
     const bool paired = area && wavefront && c.area_stencil == FrameAreaStencil::paired_gaussian16;
     const auto selection = rypath_stochastic_spatial::draw(
         static_cast<std::uint32_t>(f.area_serial), static_cast<std::uint32_t>(f.area_serial >> 32),
@@ -86,6 +99,24 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     if (f.status != FrameStatus::complete || f.width != c.width || f.height != c.height ||
         f.completed_samples != n)
         return fail("Qualification frame completion/dimensions mismatch");
+    if (f.fresh_direct_collector != c.fresh_direct_collector ||
+        f.direct_collector_law != (c.fresh_direct_collector ? 1u : 0u) ||
+        f.direct_collector_state_bytes != (c.fresh_direct_collector ? 48u : 0u) ||
+        (c.fresh_direct_collector &&
+         (!c.enhanced_direct_split || c.compact_direct_residual || c.compact_enhanced_pairs ||
+          c.selective_reuse != rypath_selective::Mode::full)) ||
+        f.compact_direct_residual != c.compact_direct_residual ||
+        (c.compact_direct_residual && !c.enhanced_direct_split) ||
+        f.enhanced_direct_split != c.enhanced_direct_split ||
+        f.direct_residual_paths !=
+            (c.enhanced_direct_split
+                 ? (c.selective_reuse == rypath_selective::Mode::full ? n : f.selective_area_pixels)
+                 : 0u) ||
+        (c.enhanced_direct_split &&
+         (!enhanced || !wavefront || c.contribution_replay != FrameContributionReplay::prefix ||
+          c.mutation_steps || c.enhanced_suffix_cache || c.enhanced_temporal_reprojection ||
+          c.area_duplication != FrameAreaDuplication::off || adaptive)))
+        return fail("Qualification direct split domain/residual accounting mismatch");
     if (f.area_path_domain != c.area_path_domain ||
         f.contribution_replay != (frame_area_contribution_family(c.area_path_domain)
                                       ? c.contribution_replay

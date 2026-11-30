@@ -33,9 +33,9 @@ namespace {
 using namespace rypath;
 namespace wf = wavefront_wire;
 namespace aw = area_wire;
-static_assert(wf::contract == 23 && sizeof(wf::Contract) == 112 && sizeof(wf::Config) == 64);
+static_assert(wf::contract == 31 && sizeof(wf::Contract) == 120 && sizeof(wf::Config) == 84);
 static_assert(wf::contribution_evaluation_id == 18 && wf::contribution_state_id == 19);
-static_assert(aw::contract == 21 && sizeof(aw::Contract) == 48 && sizeof(aw::Config) == 124);
+static_assert(aw::contract == 24 && sizeof(aw::Contract) == 48 && sizeof(aw::Config) == 136);
 static_assert(contribution_wire::enhanced_canonical_law == 4 && enhanced_wire::record_version == 2);
 static_assert(wf::enhanced_records_id == 20 && wf::enhanced_evaluation_id == 21 &&
               aw::enhanced_records_id == 11 && aw::enhanced_evaluation_id == 12 &&
@@ -57,33 +57,36 @@ void require(bool value, const std::string &why) {
 void area_disabled_wire(id<MTLDevice> device, id<MTLLibrary> library, id<MTLCommandQueue> queue) {
     std::string why;
     auto contract_pipeline =
-        metal::load_pipeline(device, library, @"rypath_area_contract_v21", why);
+        metal::load_pipeline(device, library, @"rypath_area_contract_v24", why);
     require(contract_pipeline != nil, why);
     require([library newFunctionWithName:@"rypath_area_contract"] == nil &&
                 [library newFunctionWithName:@"rypath_area_contract_v19"] == nil &&
-                [library newFunctionWithName:@"rypath_area_contract_v20"] == nil,
-            "Unversioned and stale Area contracts must be absent before reading v21");
+                [library newFunctionWithName:@"rypath_area_contract_v20"] == nil &&
+                [library newFunctionWithName:@"rypath_area_contract_v21"] == nil &&
+                [library newFunctionWithName:@"rypath_area_contract_v22"] == nil &&
+                [library newFunctionWithName:@"rypath_area_contract_v23"] == nil,
+            "Unversioned and stale Area contracts must be absent before reading v24");
     auto contract_buffer = [device newBufferWithLength:sizeof(aw::Contract)
                                                options:MTLResourceStorageModeShared];
-    require(contract_buffer != nil, "Area v21 contract allocation");
+    require(contract_buffer != nil, "Area v24 contract allocation");
     std::memset(contract_buffer.contents, 0, contract_buffer.length);
     auto command = [queue commandBuffer];
     auto encoder = [command computeCommandEncoder];
-    require(command && encoder, "Area v21 contract encoder");
+    require(command && encoder, "Area v24 contract encoder");
     [encoder setComputePipelineState:contract_pipeline];
     [encoder setBuffer:contract_buffer offset:0 atIndex:0];
     [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
     [encoder endEncoding];
-    require(metal::complete(command, "Area v21 contract").empty(), "Area contract completion");
+    require(metal::complete(command, "Area v24 contract").empty(), "Area contract completion");
     aw::Contract contract{};
     std::memcpy(&contract, contract_buffer.contents, sizeof(contract));
-    require(contract.version == 21 && contract.config_bytes == 124 &&
+    require(contract.version == aw::contract && contract.config_bytes == sizeof(aw::Config) &&
                 contract.history_bytes == 88 && contract.temporal_bytes == 92 &&
                 contract.accumulator_bytes == 104 && contract.replay_bytes == 32 &&
-                contract.counters_bytes == 112 && contract.contribution_evaluation_bytes == 16 &&
+                contract.counters_bytes == 116 && contract.contribution_evaluation_bytes == 16 &&
                 contract.suffix_entry_bytes == 160 && contract.donor_bytes == 16 &&
                 contract.paired_config_bytes == 112 && contract.paired_entry_bytes == 2,
-            "Area v21 contract mismatch; stale Area libraries are incompatible");
+            "Area v24 contract mismatch; stale Area libraries are incompatible");
     auto function = metal::load_function(library, @"rypath_area_reset", why);
     auto reset = metal::load_pipeline(device, library, @"rypath_area_reset", why);
     auto prepare = metal::load_pipeline(device, library, @"rypath_area_prepare", why);
@@ -98,8 +101,8 @@ void area_disabled_wire(id<MTLDevice> device, id<MTLLibrary> library, id<MTLComm
     require(arguments != nil, "Area disabled arguments allocation");
     [argument_encoder setArgumentBuffer:arguments offset:0];
     constexpr unsigned pixels = 4, guard = 256;
-    std::array<id<MTLBuffer>, aw::previous_duplication_counts_id + 1> buffers{};
-    const std::array<std::size_t, aw::previous_duplication_counts_id + 1> lengths{
+    std::array<id<MTLBuffer>, aw::selective_geometry_id + 1> buffers{};
+    const std::array<std::size_t, aw::selective_geometry_id + 1> lengths{
         sizeof(aw::Config) + guard,
         pixels * sizeof(rypath_replay::ReplayState) + guard,
         pixels * sizeof(render_wire::Point) + guard,
@@ -117,7 +120,11 @@ void area_disabled_wire(id<MTLDevice> device, id<MTLLibrary> library, id<MTLComm
         sizeof(enhanced_motion_wire::Donor),
         16,
         sizeof(rypath_area_pair_atlas::Config),
-        pixels * sizeof(std::uint16_t)};
+        pixels * sizeof(std::uint16_t),
+        16,
+        16,
+        16,
+        sizeof(enhanced_motion_wire::Geometry)};
     for (unsigned i = 0; i < buffers.size(); ++i) {
         buffers[i] = [device newBufferWithLength:lengths[i] options:MTLResourceStorageModeShared];
         require(buffers[i] != nil, "Area disabled pool allocation");
@@ -316,8 +323,8 @@ void enhanced_null_owners(id<MTLDevice> device, id<MTLLibrary> library, id<MTLCo
                                         13,
                                         unsigned(compact),
                                         unsigned(mapped)};
-                std::array<id<MTLBuffer>, wf::donors_id + 1> buffers{};
-                std::array<std::size_t, wf::donors_id + 1> lengths{};
+                std::array<id<MTLBuffer>, wf::independent_xyz_id + 1> buffers{};
+                std::array<std::size_t, wf::independent_xyz_id + 1> lengths{};
                 lengths.fill(16);
                 lengths[wf::config_id] = sizeof(config);
                 lengths[wf::counters_id] = sizeof(wf::Counters);
@@ -333,6 +340,8 @@ void enhanced_null_owners(id<MTLDevice> device, id<MTLLibrary> library, id<MTLCo
                 lengths[wf::enhanced_records_id] = ew::bank_count * pixels * sizeof(ew::Record);
                 lengths[wf::enhanced_evaluation_id] = pixels * sizeof(ew::Evaluation);
                 lengths[wf::work_list_id] = compact ? pixels * sizeof(std::uint32_t) : 16;
+                lengths[wf::selective_mask_id] = 16;
+                lengths[wf::independent_xyz_id] = 16;
                 lengths[wf::donors_id] = mapped ? pixels * sizeof(enhanced_motion_wire::Donor) : 16;
                 lengths[wf::enhanced_suffix_id] =
                     compact ? ew::bank_count * pixels * sizeof(rypath_enhanced_suffix_tape::Entry)
@@ -991,8 +1000,8 @@ void enhanced_area_protocol(id<MTLDevice> device, id<MTLLibrary> library, id<MTL
     auto arguments = [device newBufferWithLength:argument_encoder.encodedLength
                                          options:MTLResourceStorageModeShared];
     require(arguments != nil, "Area protocol arguments");
-    std::array<id<MTLBuffer>, aw::previous_duplication_counts_id + 1> buffers{};
-    std::array<std::size_t, aw::previous_duplication_counts_id + 1> lengths{
+    std::array<id<MTLBuffer>, aw::selective_geometry_id + 1> buffers{};
+    std::array<std::size_t, aw::selective_geometry_id + 1> lengths{
         sizeof(aw::Config),
         pixels * sizeof(rypath_replay::ReplayState),
         pixels * sizeof(render_wire::Point),
@@ -1010,7 +1019,11 @@ void enhanced_area_protocol(id<MTLDevice> device, id<MTLLibrary> library, id<MTL
         pixels * sizeof(enhanced_motion_wire::Donor),
         16,
         sizeof(rypath_area_pair_atlas::Config),
-        pixels * sizeof(std::uint16_t)};
+        pixels * sizeof(std::uint16_t),
+        16,
+        16,
+        16,
+        sizeof(enhanced_motion_wire::Geometry)};
     for (unsigned i = 0; i < buffers.size(); ++i) {
         buffers[i] = [device newBufferWithLength:lengths[i] + 2 * guard
                                          options:MTLResourceStorageModeShared];
@@ -2709,7 +2722,7 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
     require(argument_encoder != nil, "Queue argument encoder");
     auto arguments = [device newBufferWithLength:argument_encoder.encodedLength
                                          options:MTLResourceStorageModeShared];
-    std::array<id<MTLBuffer>, wf::donors_id + 1> buffers{};
+    std::array<id<MTLBuffer>, wf::independent_xyz_id + 1> buffers{};
     [argument_encoder setArgumentBuffer:arguments offset:0];
     for (unsigned i = 0; i < buffers.size(); ++i) {
         const auto bytes = i == wf::enhanced_records_id      ? sizeof(enhanced_wire::Record)
@@ -2913,19 +2926,23 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
         }
     }
     auto contract_pipeline =
-        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v23", why);
+        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v31", why);
     require(contract_pipeline != nil,
-            "Wavefront v23 contract unavailable; rebuild the metallib: " + why);
+            "Wavefront v31 contract unavailable; rebuild the metallib: " + why);
     for (NSString *stale in @[
              @"rypath_wavefront_contract_v11", @"rypath_wavefront_contract_v12",
              @"rypath_wavefront_contract_v13", @"rypath_wavefront_contract_v14",
              @"rypath_wavefront_contract_v15", @"rypath_wavefront_contract_v16",
              @"rypath_wavefront_contract_v17", @"rypath_wavefront_contract_v18",
              @"rypath_wavefront_contract_v19", @"rypath_wavefront_contract_v20",
-             @"rypath_wavefront_contract_v21", @"rypath_wavefront_contract_v22"
+             @"rypath_wavefront_contract_v21", @"rypath_wavefront_contract_v22",
+             @"rypath_wavefront_contract_v23", @"rypath_wavefront_contract_v24",
+             @"rypath_wavefront_contract_v25", @"rypath_wavefront_contract_v26",
+             @"rypath_wavefront_contract_v27", @"rypath_wavefront_contract_v28",
+             @"rypath_wavefront_contract_v29", @"rypath_wavefront_contract_v30"
          ])
         require([library newFunctionWithName:stale] == nil,
-                "Stale Wavefront stage entry must not advertise the v23 ABI");
+                "Stale Wavefront stage entry must not advertise the v31 ABI");
     auto contract_buffer = [device newBufferWithLength:sizeof(wf::Contract)
                                                options:MTLResourceStorageModeShared];
     require(contract_buffer != nil, "History contract allocation");
@@ -2944,7 +2961,7 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
     std::memcpy(&history_contract, contract_buffer.contents, sizeof(history_contract));
     require(history_contract.version == wf::contract && history_contract.hero_bytes &&
                 history_contract.hero_cold_bytes && history_contract.hot_bytes &&
-                history_contract.config_bytes == 64 && history_contract.counters_bytes == 64 &&
+                history_contract.config_bytes == 84 && history_contract.counters_bytes == 64 &&
                 history_contract.dispatch_bytes == 12 &&
                 history_contract.contribution_state_bytes == 80 &&
                 history_contract.contribution_state_alignment == 4 &&
@@ -2952,7 +2969,9 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
                 history_contract.enhanced_state_alignment == 4 &&
                 history_contract.enhanced_record_bytes == 48 &&
                 history_contract.enhanced_evaluation_bytes == 40 &&
-                history_contract.suffix_entry_bytes == 160 && history_contract.donor_bytes == 16,
+                history_contract.suffix_entry_bytes == 160 && history_contract.donor_bytes == 16 &&
+                history_contract.direct_fresh_state_bytes == 48 &&
+                history_contract.direct_fresh_state_alignment == 4,
             "History storage contract mismatch");
     enhanced_null_owners(device, library, queue, history_contract);
     enhanced_area_protocol(device, library, queue);
@@ -3010,8 +3029,8 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
         require(history_arguments != nil, "History storage arguments allocation");
         [history_arguments_encoder setArgumentBuffer:history_arguments offset:0];
         constexpr std::size_t guard_bytes = 256, slot_count = 7;
-        std::array<id<MTLBuffer>, wf::donors_id + 1> history_buffers{};
-        std::array<std::size_t, wf::donors_id + 1> strides{};
+        std::array<id<MTLBuffer>, wf::independent_xyz_id + 1> history_buffers{};
+        std::array<std::size_t, wf::independent_xyz_id + 1> strides{};
         strides[wf::packet_state_id] = history_contract.packet_bytes;
         strides[wf::packet_hot_id] = history_contract.hot_bytes;
         strides[wf::packet_cold_id] = history_contract.cold_bytes;
