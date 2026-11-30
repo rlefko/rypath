@@ -201,7 +201,28 @@ void proof_controls() {
     c.mutation_steps = 0;
     need(frame_proves_leaf_texture_graphs(leaf, c), "Enhanced zero-mutation route rejected");
     c.mutation_steps = 1;
-    need(!frame_proves_leaf_texture_graphs(leaf, c), "Uncovered mutation route admitted");
+    need(frame_proves_leaf_texture_graphs(leaf, c), "Enhanced one-mutation route rejected");
+    need(!frame_proves_leaf_texture_graphs(fixture(), c), "Empty mutation graph admitted");
+    need(!frame_proves_leaf_texture_graphs(composite, c), "Dormant mutation composite admitted");
+    for (const unsigned count : {2u, 3u, 4u}) {
+        c.mutation_steps = count;
+        need(!frame_proves_leaf_texture_graphs(leaf, c), "Uncovered mutation count admitted");
+    }
+    c.mutation_steps = 1;
+    for (const bool invalid_type : {false, true}) {
+        auto invalid = leaf;
+        if (invalid_type)
+            invalid.texture_graph.nodes.back().type = 2;
+        else
+            invalid.texture_graph.nodes.back().kind = UINT32_MAX;
+        need(!frame_proves_leaf_texture_graphs(invalid, c),
+             "Invalid mutation graph kind/type admitted");
+    }
+    c.force_generic_texture_graphs = true;
+    need(!frame_proves_leaf_texture_graphs(leaf, c), "Explicit generic mutation route admitted");
+    c.force_generic_texture_graphs = false;
+    c.area_path_domain = FrameAreaPathDomain::contribution;
+    need(!frame_proves_leaf_texture_graphs(leaf, c), "Uncovered mutation domain admitted");
     leaves(true); // Validate image/coating/alpha payload before device admission.
     std::cout << "Leaf graph proof and fixture validation passed\n";
 }
@@ -218,6 +239,7 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                  pair.independent_suffix_storage,
              "Enhanced state must be independent");
     const bool expected = !legacy && frame_proves_leaf_texture_graphs(scene, config);
+    std::uint64_t attempts = 0, accepts = 0;
     for (const std::uint64_t index : {0ull, 1ull, 2ull, (1ull << 32) + 7}) {
         FrameInfo info[2];
         FrameCapture captures[2];
@@ -231,6 +253,8 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
         need(!info[0].leaf_texture_graphs && info[1].leaf_texture_graphs == expected,
              "Actual leaf/generic selection differs from proof/capability");
         const auto &a = info[0], &b = info[1];
+        attempts += b.mutation_attempts;
+        accepts += b.mutation_accepts;
         need(a.completed_samples == std::uint64_t(config.width) * config.height &&
                  a.completed_samples == b.completed_samples &&
                  a.logical_evaluations == b.logical_evaluations &&
@@ -239,7 +263,13 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                  a.analytic_null_evaluations == b.analytic_null_evaluations &&
                  a.enhanced_suffix_hits == b.enhanced_suffix_hits &&
                  a.enhanced_suffix_misses == b.enhanced_suffix_misses &&
-                 a.area_stencil_offsets == b.area_stencil_offsets,
+                 a.area_stencil_offsets == b.area_stencil_offsets &&
+                 a.mutation_attempts == b.mutation_attempts &&
+                 a.mutation_accepts == b.mutation_accepts &&
+                 a.mutation_attempts == std::uint64_t(config.width) * config.height *
+                                            (config.estimator == FrameEstimator::area_replay
+                                                 ? config.mutation_steps
+                                                 : 0u),
              "Path/evaluation/cache accounting differs");
         exact_capture(captures[0], captures[1]);
         if (config.estimator == FrameEstimator::area_replay)
@@ -247,6 +277,10 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                 FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], a.area_serial),
                 FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], b.area_serial));
     }
+    if (config.estimator == FrameEstimator::area_replay && config.mutation_steps)
+        std::cout << "Leaf mutation pair nodes=" << scene.texture_graph.nodes.size()
+                  << " leaf=" << expected << " attempts=" << attempts << " accepts=" << accepts
+                  << '\n';
 }
 void gpu_controls(const std::filesystem::path &library, bool legacy) {
     FrameConfig c;
@@ -282,13 +316,43 @@ void gpu_controls(const std::filesystem::path &library, bool legacy) {
     paired(leaves(true), c, library);
     std::cout << "Leaf transport same-AS raw/history/accounting controls passed\n";
 }
+void mutation_controls() {
+    FrameConfig c;
+    c.width = 17;
+    c.height = 9;
+    c.seed = 61002;
+    c.capacity = 5;
+    c.quantum = 1;
+    c.estimator = FrameEstimator::area_replay;
+    c.area_path_domain = FrameAreaPathDomain::enhanced;
+    c.contribution_replay = FrameContributionReplay::prefix;
+    c.mutation_steps = 1;
+    c.mutation_policy = FrameMutationPolicy::spectral_refresh;
+    c.area_stencil = FrameAreaStencil::paired_gaussian16;
+    c.spatial_mode = FrameSpatialMode::shared;
+    paired(leaves(false), c, {});
+    paired(leaves(true), c, {});
+    c.coating_proposal = FrameCoatingProposal::shared_diffuse;
+    paired(leaves(true), c, {});
+    c.enhanced_suffix_cache = false;
+    paired(leaves(true), c, {});
+    auto composite = leaves(false);
+    composite.texture_graph.nodes.push_back({.kind = texture_graph_wire::scale,
+                                             .type = texture_graph_wire::spectrum,
+                                             .children = {0, 1}});
+    paired(composite, c, {});
+    paired(fixture(), c, {});
+    std::cout << "One-mutation leaf same-AS raw/history/acceptance/accounting controls passed\n";
+}
 } // namespace
 int main(int argc, char **argv) try {
     proof_controls();
     if (argc == 2 && std::string_view(argv[1]) == "--proof-only")
         return 0;
     const bool legacy = argc == 3 && std::string_view(argv[1]) == "--legacy-library";
-    need(argc == 1 || legacy, "Only --proof-only or --legacy-library PATH is accepted");
+    const bool mutations = argc == 2 && std::string_view(argv[1]) == "--mutations";
+    need(argc == 1 || legacy || mutations,
+         "Only --proof-only, --mutations or --legacy-library PATH is accepted");
     const auto device = query_metal_device();
 #ifdef RYPATH_ALLOW_NO_METAL_DEVICE
     if (device.status == MetalStatus::no_device)
@@ -300,7 +364,10 @@ int main(int argc, char **argv) try {
         return 77;
 #endif
     need(device.device.compute_ray_tracing, "Compute ray tracing unavailable");
-    gpu_controls(legacy ? std::filesystem::path(argv[2]) : std::filesystem::path{}, legacy);
+    if (mutations)
+        mutation_controls();
+    else
+        gpu_controls(legacy ? std::filesystem::path(argv[2]) : std::filesystem::path{}, legacy);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

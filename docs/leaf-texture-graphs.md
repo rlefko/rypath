@@ -15,10 +15,10 @@ identify `requested_texture_graphs` (`auto`/`generic`),
 source identity nor sampling identity.
 
 The initial automatic coverage is native packed one-event hero wavefront
-independent PT and zero-mutation Enhanced Area replay. Independent film sampling
+independent PT and zero- or one-mutation Enhanced Area replay. Independent film sampling
 and the generic event entry are required. Other layouts, event counts, diffuse
 event specialization, coherent film, compensated intersections, other Area
-variants and nonzero Enhanced mutations retain the generic graph evaluator.
+variants and two/four Enhanced mutations retain the generic graph evaluator.
 Both existing hero-only and shared-diffuse coating policies are preserved. Raw
 megakernel/offline and reconstruction graph consumers retain their original
 entry; automatic coverage describes the frame transport PSOs, not every renderer.
@@ -45,6 +45,15 @@ XYZ, selected Enhanced history/owned records and path/cache accounting, includin
 production EWA images, roughness, bump, stochastic alpha, high 64-bit sample
 indices, shared/default coating and suffix-cache controls. Joined-source GPU
 receipts are required before publication; CPU passes do not substitute for them.
+
+`metal.frame_leaf_mutations` compares automatic and explicit generic evaluation
+on the same AS with one spectral-refresh mutation per pixel. It checks raw XYZ,
+selected history/owned records, actual mutation attempts/accepts and path/cache
+accounting for procedural/image leaves, roughness, bump, alpha and both coating
+policies, plus empty/composite fallback. Mutation changes replay coordinates and
+wavelengths, while the immutable uploaded kind/type proof remains valid. This
+extension has no shader arithmetic or replay-law change. Its native execution
+and timing receipts must be recorded separately from the historical pilot below.
 
 A historical isolated M4 Max pilot at source `8c79a89` motivated this port. One GPU
 lease ran adjacent off/on/on/off trials at 960×540→1920×1080 native MetalFX,
