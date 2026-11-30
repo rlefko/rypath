@@ -36,6 +36,7 @@ trajectory instead follows the ordinary PT collector for D={N0,E1} and the
 complementary residual. Mixed execution does this in one wavefront. Compact
 execution partitions active and inactive owners into the collector and ordinary
 PT queues respectively. Each pixel still traces one complete fresh trajectory.
+The host checks function constant 44 on the selected collector shader before building the session. This distinguishes the combined path from libraries that implement full-coverage collection alone.
 An unselected pixel uses the ordinary PT path sum, including ordinary outer
 roulette, in the fresh dispatch. Its output is retained separately and restored
 at finalization. It is not the Enhanced fresh-only selected-contribution output.

@@ -576,6 +576,7 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
             auto full = c;
             full.selective_reuse = rypath_selective::Mode::full;
             full.compact_selective = false;
+            full.selective_tile_size = 1;
             auto pair = FrameSessionTestAccess::build_shared_scene(scene, c, full);
             require(pair.status == GeometryStatus::success, pair.diagnostic);
             auto af = submit(*pair.sessions[0]), bf = submit(*pair.sessions[1]);
@@ -1014,6 +1015,7 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--surface-pairs") {
             selective_reuse_cases(false, false, false, rypath_selective::surface_pairs);
+            selective_reuse_cases(true, false, true, rypath_selective::surface_pairs, true);
             return 0;
         }
         if (argc == 2 && (std::string_view(argv[1]) == "--selective-blocks" ||

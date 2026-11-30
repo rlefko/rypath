@@ -15,6 +15,8 @@ constant uint rypath_wavefront_packet_events [[function_constant(wf::packet_even
 constant bool rypath_wavefront_contribution [[function_constant(wf::contribution_mode_constant)]];
 constant bool rypath_wavefront_enhanced [[function_constant(wf::enhanced_mode_constant)]];
 constant bool rypath_wavefront_selective [[function_constant(wf::selective_reuse_constant)]];
+constant bool rypath_selective_direct_fresh
+    [[function_constant(wf::selective_direct_fresh_constant)]];
 constant bool rypath_selective_pt_bundle [[function_constant(wf::selective_pt_bundle_constant)]];
 inline bool wavefront_selective_pt_bundle() {
     return is_function_constant_defined(rypath_selective_pt_bundle) ? rypath_selective_pt_bundle
@@ -983,7 +985,10 @@ rypath_wavefront_shade_packet_split(RYPATH_WAVEFRONT_PARAMETERS(instance_acceler
 
 kernel void rypath_wavefront_shade_direct_fresh_v1(
     RYPATH_WAVEFRONT_PARAMETERS(instance_acceleration_structure)) {
-    if (!rypath_direct_fresh_runtime::enabled(a.config->fresh_direct_collector)) {
+    const bool selective_capable = is_function_constant_defined(rypath_selective_direct_fresh) &&
+                                   rypath_selective_direct_fresh;
+    if (!rypath_direct_fresh_runtime::enabled(a.config->fresh_direct_collector) ||
+        (a.config->selective_reuse && !selective_capable)) {
         wavefront_fail(a, wf::invalid_config);
         return;
     }
