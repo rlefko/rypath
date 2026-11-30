@@ -350,8 +350,6 @@ def qualification_checks(executable):
         invalid += [collector_base + extra for extra in (
             ["--area-pair-compaction", "on"],
             ["--area-temporal-reprojection", "dual"],
-            ["--selective-reuse", "eighth", "--area-stencil", "paired-gaussian16",
-             "--area-spatial-mode", "stochastic-shared", "--selective-execution", "compact"],
             ["--selective-execution", "compact"],
             ["--selective-layout", "blocks64"],
         )]

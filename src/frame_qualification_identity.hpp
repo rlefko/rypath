@@ -103,8 +103,8 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     if (f.fresh_direct_collector != c.fresh_direct_collector ||
         f.direct_collector_law != (c.fresh_direct_collector ? 1u : 0u) ||
         f.direct_collector_state_bytes != (c.fresh_direct_collector ? 48u : 0u) ||
-        (c.fresh_direct_collector && (!c.enhanced_direct_split || c.compact_direct_residual ||
-                                      c.compact_enhanced_pairs || c.compact_selective)) ||
+        (c.fresh_direct_collector &&
+         (!c.enhanced_direct_split || c.compact_direct_residual || c.compact_enhanced_pairs)) ||
         f.compact_direct_residual != c.compact_direct_residual ||
         (c.compact_direct_residual && !c.enhanced_direct_split) ||
         f.enhanced_direct_split != c.enhanced_direct_split ||

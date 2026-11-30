@@ -498,8 +498,23 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
             const auto info = frame->wait();
             if (oracle) {
                 auto paired_frame = submit(*oracle);
-                compare(actual, capture(*paired_frame, c, true),
-                        "compact/mixed shared-AS raw oracle");
+                if (collector) {
+                    auto ca =
+                        FrameSessionTestAccess::snapshot_enhanced(*candidate, info.area_serial);
+                    auto cb = FrameSessionTestAccess::snapshot_enhanced(
+                        *oracle, paired_frame->wait().area_serial);
+                    require(ca.status == GeometryStatus::success &&
+                                cb.status == GeometryStatus::success &&
+                                ca.history.size() == pixels && cb.history.size() == pixels &&
+                                std::memcmp(ca.history.data(), cb.history.data(),
+                                            pixels * sizeof(area_wire::History)) == 0,
+                            "compact collector preserves mixed collector history");
+                }
+                const auto paired_capture = capture(*paired_frame, c, true);
+                if (collector)
+                    require(actual.raw_xyz == paired_capture.raw_xyz,
+                            "compact and mixed collector raw output is exact");
+                compare(actual, paired_capture, "compact/mixed shared-AS raw oracle");
             }
             unsigned active = 0;
             for (unsigned pixel = 0; pixel < pixels; ++pixel) {
@@ -560,6 +575,7 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
         if (collector) {
             auto full = c;
             full.selective_reuse = rypath_selective::Mode::full;
+            full.compact_selective = false;
             auto pair = FrameSessionTestAccess::build_shared_scene(scene, c, full);
             require(pair.status == GeometryStatus::success, pair.diagnostic);
             auto af = submit(*pair.sessions[0]), bf = submit(*pair.sessions[1]);
@@ -1006,6 +1022,10 @@ int main(int argc, char **argv) {
             const auto mode = std::string_view(argv[1]);
             selective_reuse_cases(mode != "--selective-blocks",
                                   mode == "--selective-blocks-direct-compact", true, 64);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--compact-selective-collector") {
+            selective_reuse_cases(true, false, true, 1, true);
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--selective-collector") {

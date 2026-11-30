@@ -424,11 +424,10 @@ Options parse(int argc, char **argv) {
     for (const auto &r : o.regions)
         require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
                 "Metric region outside image");
-    require(!o.fresh_direct_collector ||
-                (o.direct_split && !o.compact_direct_residual && !o.compact_pairs &&
-                 !o.compact_selective && !o.temporal_reprojection),
+    require(!o.fresh_direct_collector || (o.direct_split && !o.compact_direct_residual &&
+                                          !o.compact_pairs && !o.temporal_reprojection),
             "Fresh direct collector requires direct split, canonical residual, pair "
-            "compaction off, mixed selective execution and reprojection off");
+            "compaction off, reprojection off");
     require(!o.compact_direct_residual || o.direct_split,
             "Compact direct continuation requires direct split");
     require(!o.direct_split ||

@@ -92,7 +92,8 @@ inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
     return c.fresh_direct_collector <= 1 &&
            (!c.fresh_direct_collector ||
-            (c.direct_split && !c.compact_direct_residual && !c.compact_enhanced_pairs)) &&
+            (c.direct_split && !c.compact_direct_residual &&
+             (!c.compact_enhanced_pairs || (c.selective_reuse && c.selective_fresh)))) &&
            c.compact_direct_residual <= 1 && (!c.compact_direct_residual || c.direct_split) &&
            c.direct_split <= 1 && (!c.direct_split || wavefront_enhanced()) && c.pixel_count > 0 &&
            c.capacity > 0 && c.capacity <= wf::maximum_capacity && c.packet <= 2 &&

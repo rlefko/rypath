@@ -178,7 +178,7 @@ separate oracle. The prototype uses function constant 40 and wavefront contract 
 (84-byte config and 120-byte handshake), together with Area contract 24. It supports
 full or deterministic selective pixel coverage in mixed execution and rejects
 simultaneous compact continuation, mutations, suffix caching, reprojection,
-duplication, pair admission or compact selective execution. It does not add
+duplication, pair admission. It does not add
 coherent-film support to Area. Existing independently sampled filter/lens rays
 retain their primary replay coordinates.
 
@@ -192,8 +192,9 @@ native 540 ABBA screens are pending under
 `.cache/validation/direct-collector-001/` in the direct worktree. No quality or
 speed acceptance is claimed.
 
-The selective collector runs the same single ordinary fresh wavefront at every
-pixel. Active owners collect D and publish their complementary residual once;
+The selective collector traces one fresh ordinary trajectory per pixel. With
+compact selective execution the admission lists separate active collector
+owners from inactive ordinary PT owners before shading. Active owners collect D and publish their complementary residual once;
 inactive owners use ordinary sample/filter/lens initialization and ordinary
 continuation RNG, retain their complete sum, and publish no direct residual.
 The existing closed reciprocal mask restricts imports to active donors. No

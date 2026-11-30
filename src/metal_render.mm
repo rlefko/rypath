@@ -6194,9 +6194,8 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
     }
     if (config.fresh_direct_collector &&
         (!config.enhanced_direct_split || config.compact_direct_residual ||
-         config.compact_enhanced_pairs || config.compact_selective)) {
-        result.diagnostic = "Fresh direct collector requires direct split, mixed selective "
-                            "execution and uncompressed pairs";
+         config.compact_enhanced_pairs)) {
+        result.diagnostic = "Fresh direct collector requires direct split and uncompressed pairs";
         return result;
     }
     if (config.compact_direct_residual && !config.enhanced_direct_split) {
