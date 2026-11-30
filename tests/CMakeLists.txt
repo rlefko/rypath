@@ -2478,4 +2478,11 @@ if(RYPATH_ENABLE_METAL)
         "${rypath_stable_intersector_library}" --baseline)
     set_tests_properties(metal.stable_intersector_control PROPERTIES TIMEOUT 120
         ENVIRONMENT "MTL_DEBUG_LAYER=1")
+    foreach(capability DEVICE RAY_TRACING)
+        if(RYPATH_ALLOW_NO_METAL_${capability})
+            target_compile_definitions(rypath_stable_intersector_probe PRIVATE
+                RYPATH_ALLOW_NO_METAL_${capability}=1)
+            set_tests_properties(metal.stable_intersector_control PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+    endforeach()
 endif()
