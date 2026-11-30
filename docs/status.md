@@ -14,6 +14,11 @@ Cornell seeds favor ordinary compensated roulette for the residual. The experime
 has not qualified a faster production configuration across all four scenes.
 [Native 540p experiments](native-540-experiments.md)
 
+The leaf graph candidate for one Enhanced mutation passes bounded same-AS
+exactness controls and measures 392.6–393.1 ms mean native MetalFX Pavilion night
+frame time across three sessions
+([measurements](leaf-texture-graphs.md#one-mutation-on-pavilion-night)).
+
 The finite-depth Enhanced implementation includes reciprocal Gaussian spatial
 maps, camera-only dual-motion reprojection, owned terminal and interior
 reconnection on supported surfaces, bounded spectral suffix caching and
