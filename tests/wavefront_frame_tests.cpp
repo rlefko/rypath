@@ -546,6 +546,9 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
                             info.selective_pair_pixels % 2u == 0,
                         "Selected reciprocal pairs remain closed and count both orientations");
             }
+            if (tile == rypath_selective::surface_pairs)
+                require(info.selective_pair_pixels > 0,
+                        "geometry-selected pairs were actually used");
             require(info.selective_reuse == policy && info.selective_area_pixels == active,
                     "actual selective policy/density receipt");
             require(info.history_used == (frame_index != 0) &&
