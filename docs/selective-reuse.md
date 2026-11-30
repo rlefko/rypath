@@ -31,6 +31,10 @@ Guide construction cost is included; static identical contexts reuse geometry.
 Finite-lens transport retains the existing primary-guide approximation.
 
 A selected pixel uses the existing Enhanced fresh discovery and temporal law.
+With `--area-direct-split on --area-direct-continuation collector`, its fresh
+trajectory instead follows the ordinary PT collector for D={N0,E1} and the
+complementary residual; both active and inactive owners share one ordinary
+wavefront. This combination requires `--selective-execution mixed`.
 An unselected pixel uses the ordinary PT path sum, including ordinary outer
 roulette, in the fresh dispatch. Its output is retained separately and restored
 at finalization. It is not the Enhanced fresh-only selected-contribution output.

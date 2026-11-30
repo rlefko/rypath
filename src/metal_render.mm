@@ -6194,9 +6194,9 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
     }
     if (config.fresh_direct_collector &&
         (!config.enhanced_direct_split || config.compact_direct_residual ||
-         config.compact_enhanced_pairs || config.selective_reuse != rypath_selective::Mode::full)) {
-        result.diagnostic =
-            "Fresh direct collector requires direct split, full coverage and uncompressed pairs";
+         config.compact_enhanced_pairs || config.compact_selective)) {
+        result.diagnostic = "Fresh direct collector requires direct split, mixed selective "
+                            "execution and uncompressed pairs";
         return result;
     }
     if (config.compact_direct_residual && !config.enhanced_direct_split) {
@@ -6360,8 +6360,10 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
         // fresh extraction with the cold full arm's captured temporal reservoir.
         // Stencil changes spatial source domains, never an execution-only toggle.
         a.area_stencil == b.area_stencil && a.spatial_mode == b.spatial_mode &&
-        a.selective_reuse == b.selective_reuse && /* Compact/mixed is an explicit test-only
-                                                     execution oracle contrast. */
+        (a.selective_reuse == b.selective_reuse ||
+         (a.fresh_direct_collector &&
+          b.fresh_direct_collector)) && /* Selected/full collector is a fresh-projection oracle.
+                         Compact/mixed is an explicit test-only execution oracle contrast. */
         a.selective_tile_size == b.selective_tile_size &&
         a.enhanced_history_cap == b.enhanced_history_cap;
     // A coating-policy contrast is an explicit statistical test arm, like the existing

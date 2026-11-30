@@ -351,11 +351,10 @@ std::string parse_options(int argc, char **argv, Options &o) {
          o.enhanced_temporal_reprojection || o.history_cap_policy != FrameHistoryCapPolicy::fixed))
         return "selective reuse requires Enhanced paired shared Area, a fixed cap and zero "
                "mutations";
-    if (o.fresh_direct_collector &&
-        (!o.enhanced_direct_split || o.compact_direct_residual ||
-         o.selective_reuse != rypath_selective::Mode::full || o.enhanced_temporal_reprojection))
-        return "fresh direct collector requires full coverage, direct split, canonical residual "
-               "and reprojection off";
+    if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_direct_residual ||
+                                     o.compact_selective || o.enhanced_temporal_reprojection))
+        return "fresh direct collector requires direct split, canonical residual "
+               "mixed selective execution and reprojection off";
     if (o.compact_direct_residual && !o.enhanced_direct_split)
         return "compact direct continuation requires direct split";
     if (o.enhanced_direct_split &&

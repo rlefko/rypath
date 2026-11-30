@@ -2448,6 +2448,8 @@ add_test(NAME render.selective_reuse COMMAND rypath_selective_reuse_tests)
 set_tests_properties(render.selective_reuse PROPERTIES TIMEOUT 30)
 
 if(APPLE AND RYPATH_ENABLE_METAL)
+    add_test(NAME metal.selective_collector COMMAND rypath_wavefront_frame_tests --selective-collector)
+    set_tests_properties(metal.selective_collector PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "MTL_DEBUG_LAYER=1")
     add_test(NAME metal.selective_reuse COMMAND rypath_wavefront_frame_tests --selective-reuse)
     add_test(NAME metal.selective_direct_reuse COMMAND rypath_wavefront_frame_tests --selective-direct-reuse)
     add_test(NAME metal.selective_direct_compact COMMAND rypath_wavefront_frame_tests --selective-direct-compact)

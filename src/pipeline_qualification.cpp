@@ -425,9 +425,9 @@ Options parse(int argc, char **argv) {
                 "Metric region outside image");
     require(!o.fresh_direct_collector ||
                 (o.direct_split && !o.compact_direct_residual && !o.compact_pairs &&
-                 !o.temporal_reprojection && o.selective_reuse == rypath_selective::Mode::full),
-            "Fresh direct collector requires full coverage, direct split, canonical residual, pair "
-            "compaction and reprojection off");
+                 !o.compact_selective && !o.temporal_reprojection),
+            "Fresh direct collector requires direct split, canonical residual, pair "
+            "compaction off, mixed selective execution and reprojection off");
     require(!o.compact_direct_residual || o.direct_split,
             "Compact direct continuation requires direct split");
     require(!o.direct_split ||

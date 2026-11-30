@@ -175,9 +175,10 @@ separate initial/residual dispatches. These changes are a performance hypothesis
 The collector is a separate opt-in sampling policy with collector law 1 and
 source/history identity. Canonical remains the default; compact remains a
 separate oracle. The prototype uses function constant 40 and wavefront contract 31
-(84-byte config and 120-byte handshake), together with Area contract 24. It supports full
-pixel coverage and rejects simultaneous compact continuation, mutations,
-suffix caching, reprojection, duplication or pair admission. It does not add
+(84-byte config and 120-byte handshake), together with Area contract 24. It supports
+full or deterministic selective pixel coverage in mixed execution and rejects
+simultaneous compact continuation, mutations, suffix caching, reprojection,
+duplication, pair admission or compact selective execution. It does not add
 coherent-film support to Area. Existing independently sampled filter/lens rays
 retain their primary replay coordinates.
 
@@ -190,3 +191,13 @@ Release build and five focused CPU checks pass. Frozen strict GPU controls and
 native 540 ABBA screens are pending under
 `.cache/validation/direct-collector-001/` in the direct worktree. No quality or
 speed acceptance is claimed.
+
+The selective collector runs the same single ordinary fresh wavefront at every
+pixel. Active owners collect D and publish their complementary residual once;
+inactive owners use ordinary sample/filter/lens initialization and ordinary
+continuation RNG, retain their complete sum, and publish no direct residual.
+The existing closed reciprocal mask restricts imports to active donors. No
+coverage factor is applied. Mask and collector policy remain bound independently
+into history/evaluator and sampling identities. The native selective collector
+control compares inactive sums exactly against PT, cold active fresh tuples
+against full collector, and checks residual counts and camera/epoch invalidation.

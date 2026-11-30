@@ -601,9 +601,10 @@ std::string parse(int argc, char **argv, Options &o) {
             o.spectral_transport == rypath::SpectralTransportSelection::packet)
             return "contribution path domain requires a PBRT scene with effective hero transport";
     }
-    if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs ||
-                                     o.selective_reuse != rypath_selective::Mode::full))
-        return "fresh direct collector requires direct split, full coverage and uncompressed pairs";
+    if (o.fresh_direct_collector &&
+        (!o.enhanced_direct_split || o.compact_enhanced_pairs || o.compact_selective))
+        return "fresh direct collector requires direct split, mixed selective execution and "
+               "uncompressed pairs";
     if (o.compact_direct_residual && !o.enhanced_direct_split)
         return "compact direct continuation requires direct split";
     if (o.enhanced_direct_split &&

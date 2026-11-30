@@ -123,7 +123,10 @@ void direct_split_identity_controls() {
     c.selective_reuse = f.selective_reuse = rypath_selective::Mode::eighth;
     f.selective_area_pixels = 2;
     f.direct_residual_paths = 2;
-    check(!valid_frame_qualification_identity(c, f, 6), "Selective ordinary collector rejected");
+    check(valid_frame_qualification_identity(c, f, 6), "Selective ordinary collector accepted");
+    f.direct_residual_paths = 6;
+    check(!valid_frame_qualification_identity(c, f, 6), "Inactive collector residual rejected");
+    f.direct_residual_paths = 2;
     c.fresh_direct_collector = f.fresh_direct_collector = false;
     f.direct_collector_law = f.direct_collector_state_bytes = 0;
     c.compact_direct_residual = f.compact_direct_residual = true;
