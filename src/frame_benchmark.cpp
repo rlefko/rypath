@@ -14,6 +14,7 @@
 #include "render_identity.hpp"
 #include "resource_limits.hpp"
 #include "stochastic_spatial_shared.h"
+#include "wavefront_wire.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -497,8 +498,9 @@ std::string parse(int argc, char **argv, Options &o) {
             else
                 return "invalid execution mode: " + std::string(value);
         } else if (key == "--capacity") {
-            if (!integer(value, o.capacity) || !o.capacity || o.capacity > 65536)
-                return "capacity must be in [1,65536]";
+            if (!integer(value, o.capacity) || !o.capacity ||
+                o.capacity > rypath::wavefront_wire::maximum_capacity)
+                return "capacity must be in [1,131072] (above 65536 is experimental)";
         } else if (key == "--quantum") {
             if (!integer(value, o.quantum) || !o.quantum || o.quantum > 1024)
                 return "quantum must be in [1,1024]";

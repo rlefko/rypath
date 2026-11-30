@@ -12,6 +12,9 @@
 #include <vector>
 
 namespace rypath::viewer {
+inline std::uint64_t effective_capacity(const Options &o, const FrameInfo &frame) {
+    return std::min<std::uint64_t>(o.capacity, std::uint64_t{frame.width} * frame.height);
+}
 struct WorkloadPose {
     const char *phase = "interactive";
     double translation = 0, rotation = 0;
@@ -205,6 +208,9 @@ inline std::string measurement_report(const Options &o,
         << ",\"near_plane\":" << o.near_plane << ",\"exposure_ev\":" << o.exposure_ev
         << ",\"scene\":" << json_string(o.demo ? "demo" : o.scene.string())
         << ",\"workload\":" << json_string(o.workload) << ",\"seed\":" << o.seed
+        << ",\"requested_capacity\":" << o.capacity << ",\"effective_capacity\":"
+        << (frames.empty() ? std::min<std::uint64_t>(o.capacity, std::uint64_t{o.width} * o.height)
+                           : effective_capacity(o, frames.back().effective))
         << ",\"internal_width\":" << o.width << ",\"internal_height\":" << o.height
         << ",\"output_width\":" << o.output_width << ",\"output_height\":" << o.output_height
         << ",\"reconstruction\":"
@@ -250,6 +256,8 @@ inline std::string measurement_report(const Options &o,
             << ",\"startup\":" << (f.startup ? "true" : "false")
             << ",\"completed_seconds\":" << f.completed_time
             << ",\"pipeline_seconds\":" << f.pipeline_seconds
+            << ",\"requested_capacity\":" << o.capacity
+            << ",\"effective_capacity\":" << effective_capacity(o, f.effective)
             << ",\"output_width\":" << f.output_width << ",\"output_height\":" << f.output_height
             << ",\"mode\":"
             << json_string(f.mode == ReconstructionMode::metalfx    ? "metalfx"

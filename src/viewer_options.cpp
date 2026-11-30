@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "viewer_options.hpp"
+#include "wavefront_wire.h"
 #include <charconv>
 #include <cmath>
 #include <locale>
@@ -22,6 +23,7 @@ bool real(std::string_view text, double &output) {
 const char *usage() {
     return "Usage: rypath-viewer (--scene SCENE.pbrt | --demo) [options]\n"
            "  --width 1920 --height 1080  fixed internal resolution\n"
+           "  --capacity N  active path pool, 1 through 131072 (default: 65536)\n"
            "  --output-width W --output-height H  MetalFX output size (default: internal)\n"
            "  --frame-scheduling timer|completion  wake on GPU stage completion (default: timer)\n"
            "  --measurement-json PATH --warmup N  finite-run presentation report, fresh path\n"
@@ -72,6 +74,7 @@ FrameConfig frame_configuration(const Options &o) {
     FrameConfig c;
     c.width = o.width;
     c.height = o.height;
+    c.capacity = o.capacity;
     c.seed = o.seed;
     c.footprint_samples = 1;
     c.intersection_profile = IntersectionProfile::native;
@@ -166,6 +169,10 @@ std::string parse_options(int argc, char **argv, Options &o) {
         } else if (key == "--height") {
             if (!integer(value, o.height) || !o.height)
                 return "invalid height";
+        } else if (key == "--capacity") {
+            if (!integer(value, o.capacity) || !o.capacity ||
+                o.capacity > rypath::wavefront_wire::maximum_capacity)
+                return "capacity must be between 1 and 131072";
         } else if (key == "--frames") {
             if (!integer(value, o.frames) || !o.frames)
                 return "frames must be positive";

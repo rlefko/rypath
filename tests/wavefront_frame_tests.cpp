@@ -329,6 +329,120 @@ void packet_step_invocation_cases() {
             }
     }
 }
+enum class LargePoolMode { independent, enhanced, selective };
+FrameConfig large_pool_configuration(LargePoolMode mode, unsigned capacity) {
+    auto c = configuration(FrameExecution::wavefront);
+    c.width = 512;
+    c.height = 257; // 131584 owners: both high slot indices and a refill tail.
+    c.capacity = capacity;
+    c.quantum = 8;
+    c.group_width = 32;
+    c.packet_layout = FramePacketLayout::packed;
+    c.packet_events = 1;
+    c.mutation_steps = 0;
+    c.area_reuse = FrameAreaReuse::full;
+    c.history_cap_policy = FrameHistoryCapPolicy::fixed;
+    c.enhanced_history_cap = 20;
+    c.enhanced_temporal_reprojection = false;
+    c.compact_enhanced_pairs = false;
+    c.area_duplication = FrameAreaDuplication::off;
+    c.coherent_film_jitter = false;
+    c.coating_proposal = FrameCoatingProposal::hero_only;
+    c.profile_stages = true;
+    if (mode != LargePoolMode::independent) {
+        c.estimator = FrameEstimator::area_replay;
+        c.area_path_domain = FrameAreaPathDomain::enhanced;
+        c.contribution_replay = FrameContributionReplay::prefix;
+        c.area_stencil = FrameAreaStencil::paired_gaussian16;
+        c.spatial_mode = FrameSpatialMode::shared;
+        c.mutation_policy = FrameMutationPolicy::spectral_refresh;
+        c.enhanced_suffix_cache = true;
+    }
+    if (mode == LargePoolMode::selective) {
+        c.selective_reuse = rypath_selective::Mode::eighth;
+        c.compact_selective = true;
+        c.selective_tile_size = 64;
+    }
+    return c;
+}
+// Exercise actual slot indices above 16 bits and a partial refill tail, on one AS.
+void large_pool_cases() {
+    auto scene = packet_history(false, 4);
+    scene.spectral_transport = SpectralTransport::hero;
+    scene.hero_wavelengths = HeroWavelengthSampling::visible;
+    for (auto mode :
+         {LargePoolMode::independent, LargePoolMode::enhanced, LargePoolMode::selective}) {
+        const auto control = large_pool_configuration(mode, 65536);
+        const auto pixels = std::uint64_t(control.width) * control.height;
+        for (unsigned capacity : {98304u, 131072u}) {
+            const auto candidate = large_pool_configuration(mode, capacity);
+            auto pair = FrameSessionTestAccess::build_shared_scene(scene, control, candidate);
+            require(pair.status == GeometryStatus::success && pair.shared_renderer,
+                    pair.diagnostic);
+            for (unsigned index = 0; index < 4; ++index) {
+                auto camera =
+                    FrameCamera{.camera = scene.camera, .raster_camera = scene.raster_camera};
+                if (!camera.raster_camera)
+                    throw std::runtime_error("Large-pool raster fixture");
+                if (index == 2)
+                    camera.raster_camera->origin.x += .1f;
+                const auto epoch = index == 3 ? 74u : 73u;
+                std::array<FrameInfo, 2> info;
+                std::array<FrameCapture, 2> images;
+                for (unsigned side = 0; side < 2; ++side) {
+                    auto submitted = pair.sessions[side]->submit(
+                        {.sample_index = sample_index + index, .epoch = epoch, .camera = camera});
+                    require(submitted.status == GeometryStatus::success && submitted.frame &&
+                                !submitted.busy,
+                            submitted.diagnostic);
+                    info[side] = submitted.frame->wait();
+                    require(info[side].status == FrameStatus::complete &&
+                                info[side].completed_samples == pixels &&
+                                info[side].sample_index == sample_index + index &&
+                                info[side].epoch == epoch && info[side].path_work.complete,
+                            info[side].diagnostic);
+                    images[side] = submitted.frame->capture();
+                    require(images[side].status == GeometryStatus::success &&
+                                images[side].raw_xyz.size() == pixels,
+                            images[side].diagnostic);
+                }
+                require(std::memcmp(images[0].raw_xyz.data(), images[1].raw_xyz.data(),
+                                    images[0].raw_xyz.size() * sizeof(images[0].raw_xyz[0])) == 0,
+                        "Large-pool same-AS raw bits");
+                const auto steps = [](const FrameInfo &value) {
+                    std::uint64_t count = 0;
+                    require(value.path_work.packet_step_invocations_supported,
+                            "Large-pool physical path counter support");
+                    for (const auto &pass : value.path_work.passes)
+                        count += pass.packet_step_invocations;
+                    return count;
+                };
+                require(steps(info[0]) == steps(info[1]) &&
+                            info[0].completed_evaluations == info[1].completed_evaluations &&
+                            info[0].cached_evaluations == info[1].cached_evaluations &&
+                            info[0].analytic_null_evaluations ==
+                                info[1].analytic_null_evaluations &&
+                            info[0].logical_evaluations == info[1].logical_evaluations &&
+                            info[0].selective_pt_paths == info[1].selective_pt_paths &&
+                            info[0].selective_area_paths == info[1].selective_area_paths,
+                        "Large-pool physical/logical path accounting");
+                if (mode != LargePoolMode::independent) {
+                    auto a = FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0],
+                                                                       info[0].area_serial);
+                    auto b = FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1],
+                                                                       info[1].area_serial);
+                    require(a.status == GeometryStatus::success &&
+                                b.status == GeometryStatus::success && a.history.size() == pixels &&
+                                b.history.size() == a.history.size(),
+                            a.diagnostic + b.diagnostic);
+                    require(std::memcmp(a.history.data(), b.history.data(),
+                                        a.history.size() * sizeof(area_wire::History)) == 0,
+                            "Large-pool exact Enhanced history");
+                }
+            }
+        }
+    }
+}
 void selective_reuse_cases(bool direct = false, bool direct_compact = false, bool compact = false,
                            unsigned tile = 1) {
     auto scene = diffuse(true);
@@ -736,7 +850,7 @@ void invalid_and_async_failure() {
             invalid.capacity = 0;
             break;
         case 1:
-            invalid.capacity = 65537;
+            invalid.capacity = 131073;
             break;
         case 2:
             invalid.quantum = 0;
@@ -802,6 +916,10 @@ int main(int argc, char **argv) {
             return 77;
 #endif
         require(device.device.compute_ray_tracing, "Wavefront tests require compute ray tracing");
+        if (argc == 2 && std::string_view(argv[1]) == "--large-pools") {
+            large_pool_cases();
+            return 0;
+        }
         if (argc == 2 && (std::string_view(argv[1]) == "--selective-blocks" ||
                           std::string_view(argv[1]) == "--selective-blocks-direct" ||
                           std::string_view(argv[1]) == "--selective-blocks-direct-compact")) {
@@ -825,6 +943,7 @@ int main(int argc, char **argv) {
         scheduling_case(diffuse(true), "Packet diffuse");
         packet_history_cases();
         packet_step_invocation_cases();
+        large_pool_cases();
         scheduling_case(glass(false), "Scalar dispersive glass chain");
         scheduling_case(glass(true), "Packet dispersive glass chain");
         scheduling_case(fixture("coated-path.pbrt"), "Packet coating");

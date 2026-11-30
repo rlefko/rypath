@@ -362,6 +362,39 @@ void denoiser_selection_and_comparison() {
     rejected({"--demo", "--reconstruction", "raw-rgb", "--mode", "temporal"},
              "Alias conflict independent of order");
 }
+void capacity_options() {
+    const auto defaults = accepted({"--demo"});
+    require(defaults.capacity == FrameConfig{}.capacity &&
+                viewer::frame_configuration(defaults).capacity == FrameConfig{}.capacity,
+            "Viewer preserves the frame pool default");
+    for (const auto value : {"1", "65536", "98304", "131072"}) {
+        const auto selected = accepted({"--demo", "--capacity", value});
+        require(selected.capacity == std::stoul(value) &&
+                    viewer::frame_configuration(selected).capacity == selected.capacity,
+                "Viewer forwards the requested pool capacity");
+    }
+    for (const auto value : {"0", "131073", "-1", "4294967296", "12x"})
+        rejected({"--demo", "--capacity", value}, "Invalid pool capacity");
+    rejected({"--demo", "--capacity"}, "Missing capacity");
+    rejected({"--demo", "--capacity", "1", "--capacity", "2"}, "Duplicate capacity");
+    require(std::string(viewer::usage()).find("--capacity N") != std::string::npos,
+            "Help exposes the pool option");
+    auto options = accepted({"--demo", "--capacity", "131072"});
+    viewer::PipelineObservation frame;
+    frame.effective.width = 64;
+    frame.effective.height = 32;
+    frame.output_width = 1920;
+    frame.output_height = 1080;
+    const auto report = viewer::measurement_report(options, {frame}, {}, "complete", 1);
+    const std::string capacities = "\"requested_capacity\":131072,\"effective_capacity\":2048";
+    const auto first = report.find(capacities);
+    require(first != std::string::npos && report.find(capacities, first + 1) != std::string::npos,
+            "Top-level and per-frame capacity use transport pixels rather than output pixels");
+    frame.effective.width = 960;
+    frame.effective.height = 540;
+    require(viewer::effective_capacity(options, frame.effective) == 131072,
+            "Native transport can admit the entire requested pool");
+}
 void integer_boundaries() {
     const auto maximum = accepted({"--demo", "--width", "16384", "--height", "16384"});
     require(maximum.width == reconstruction_dimension_limit &&
@@ -556,6 +589,7 @@ int main() {
         enhanced_configuration();
         defaults_and_modes();
         denoiser_selection_and_comparison();
+        capacity_options();
         integer_boundaries();
         real_boundaries();
         syntax_and_help();

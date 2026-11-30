@@ -6272,7 +6272,7 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
         return result;
     }
     if (config.execution == FrameExecution::wavefront &&
-        (!config.capacity || config.capacity > wavefront_wire::default_capacity ||
+        (!config.capacity || config.capacity > wavefront_wire::maximum_capacity ||
          !config.quantum || config.quantum > 1024 || !config.group_width ||
          config.group_width > 256 ||
          (config.packet_events != 1 && config.packet_events != 2 && config.packet_events != 4))) {
@@ -6344,7 +6344,9 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
         a.intersection_profile == b.intersection_profile &&
         a.shadow_traversal == b.shadow_traversal &&
         a.acceleration_build_policy == b.acceleration_build_policy && a.execution == b.execution &&
-        a.capacity == b.capacity && a.quantum == b.quantum && a.group_width == b.group_width &&
+        // Capacity changes execution scheduling only; this diagnostic bridge allows
+        // matched capacities to share one immutable physical AS.
+        a.quantum == b.quantum && a.group_width == b.group_width &&
         a.packet_events == b.packet_events && a.packet_layout == b.packet_layout &&
         a.estimator == b.estimator && a.coherent_film_jitter == b.coherent_film_jitter &&
         a.area_path_domain == b.area_path_domain &&

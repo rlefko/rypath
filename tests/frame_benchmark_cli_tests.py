@@ -139,7 +139,7 @@ for option, values in (
     ("--intersections", ("invalid",)),
     ("--motion-offset", ("0", "nan", "inf", "1e100", "1x")),
     ("--shadow-traversal", ("invalid",)),
-    ("--capacity", ("0", "65537", "-1")),
+    ("--capacity", ("0", "131073", "-1")),
     ("--quantum", ("0", "1025", "-1")),
     ("--group-width", ("0", "257", "-1")),
 ):

@@ -12,6 +12,7 @@ struct Options {
     bool coherent_film_jitter = false;
     std::uint32_t width = 1920, height = 1080, mutation_steps = 1;
     std::uint32_t output_width = 0, output_height = 0;
+    std::uint32_t capacity = FrameConfig{}.capacity;
     std::uint64_t warmup = 0, motion_period = 0;
     std::string workload = "interactive";
     double motion_distance = .1, rotation_radians = .1;
