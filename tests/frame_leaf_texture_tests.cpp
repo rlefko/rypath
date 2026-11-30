@@ -239,6 +239,9 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                  pair.independent_suffix_storage,
              "Enhanced state must be independent");
     const bool expected = !legacy && frame_proves_leaf_texture_graphs(scene, config);
+    const auto effective_mutation_policy = config.mutation_policy == FrameMutationPolicy::automatic
+                                               ? FrameMutationPolicy::legacy
+                                               : config.mutation_policy;
     std::uint64_t attempts = 0, accepts = 0;
     for (const std::uint64_t index : {0ull, 1ull, 2ull, (1ull << 32) + 7}) {
         FrameInfo info[2];
@@ -253,6 +256,10 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
         need(!info[0].leaf_texture_graphs && info[1].leaf_texture_graphs == expected,
              "Actual leaf/generic selection differs from proof/capability");
         const auto &a = info[0], &b = info[1];
+        if (config.estimator == FrameEstimator::area_replay && config.mutation_steps)
+            need(a.mutation_policy == effective_mutation_policy &&
+                     b.mutation_policy == effective_mutation_policy,
+                 "Actual mutation policy differs from requested/resolved law");
         attempts += b.mutation_attempts;
         accepts += b.mutation_accepts;
         need(a.completed_samples == std::uint64_t(config.width) * config.height &&
@@ -277,10 +284,14 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                 FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], a.area_serial),
                 FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], b.area_serial));
     }
-    if (config.estimator == FrameEstimator::area_replay && config.mutation_steps)
+    if (config.estimator == FrameEstimator::area_replay && config.mutation_steps) {
+        if (expected)
+            need(accepts > 0, "Eligible fixture accepted no non-null mutation");
         std::cout << "Leaf mutation pair nodes=" << scene.texture_graph.nodes.size()
-                  << " leaf=" << expected << " attempts=" << attempts << " accepts=" << accepts
-                  << '\n';
+                  << " leaf=" << expected
+                  << " law=" << frame_mutation_policy_name(effective_mutation_policy)
+                  << " attempts=" << attempts << " accepts=" << accepts << '\n';
+    }
 }
 void gpu_controls(const std::filesystem::path &library, bool legacy) {
     FrameConfig c;
@@ -331,6 +342,9 @@ void mutation_controls() {
     c.area_stencil = FrameAreaStencil::paired_gaussian16;
     c.spatial_mode = FrameSpatialMode::shared;
     paired(leaves(false), c, {});
+    auto automatic = c;
+    automatic.mutation_policy = FrameMutationPolicy::automatic;
+    paired(leaves(false), automatic, {});
     paired(leaves(true), c, {});
     c.coating_proposal = FrameCoatingProposal::shared_diffuse;
     paired(leaves(true), c, {});
