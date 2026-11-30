@@ -596,3 +596,19 @@ add_custom_command(OUTPUT "${rypath_hero_light_endpoint_library}"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/hero_light_endpoint_probe.metal"
     VERBATIM)
 add_custom_target(rypath_hero_light_endpoint_shader DEPENDS "${rypath_hero_light_endpoint_library}")
+
+# Isolated stable triangle callback exactness gate; no renderer linkage.
+set(rypath_stable_intersector_air "${rypath_runtime_directory}/CMakeFiles/rypath-stable-intersector.air")
+set(rypath_stable_intersector_library "${rypath_runtime_directory}/rypath-stable-intersector.metallib")
+add_custom_command(OUTPUT "${rypath_stable_intersector_library}"
+    COMMAND "${RYPATH_XCRUN}" --sdk macosx metal -std=metal3.1 "${rypath_metal_min_version}"
+        "-fmodules-cache-path=${rypath_metal_cache}" -fno-fast-math -O1
+        -c "${CMAKE_SOURCE_DIR}/tests/stable_intersector_probe.metal" -o "${rypath_stable_intersector_air}"
+    COMMAND "${RYPATH_XCRUN}" --sdk macosx metallib "${rypath_stable_intersector_air}"
+        "${rypath_runtime_directory}/CMakeFiles/rypath-geometry.air" -o "${rypath_stable_intersector_library}"
+    DEPENDS ${rypath_hero_current_headers} "${CMAKE_SOURCE_DIR}/tests/stable_intersector_probe.metal"
+        "${CMAKE_SOURCE_DIR}/tests/stable_intersector_probe_wire.h"
+        "${CMAKE_SOURCE_DIR}/tests/stable_intersector.h"
+        "${rypath_runtime_directory}/CMakeFiles/rypath-geometry.air"
+    VERBATIM)
+add_custom_target(rypath_stable_intersector_shader DEPENDS "${rypath_stable_intersector_library}")
