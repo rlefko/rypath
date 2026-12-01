@@ -147,6 +147,13 @@ if (wavefront_selective_pt(a, owner)) {
 if (wavefront_enhanced() && !wavefront_selective_pt(a, owner)) {
     auto enhanced =
         reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot];
+    // A wrong host role must fail visibly rather than reinterpret an owner.
+    const uint role = rypath_enhanced_runtime::shade_role();
+    if (role > 2u || (role != 0u &&
+        (enhanced.requested_slot == rypath_enhanced_path::fresh_slot) != (role == 1u))) {
+        wavefront_fail(a, wf::invalid_sample);
+        return;
+    }
     rypath_enhanced_runtime::Sink sink{enhanced,
                                        a.cie,
                                        p,

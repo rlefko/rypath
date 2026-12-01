@@ -71,6 +71,8 @@ struct Options {
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
+    bool enhanced_shade_roles = false;
+    std::uint32_t shade_max_threads = 0;
     bool compact_enhanced_pairs = false;
     rypath::FrameAreaReuse area_reuse = rypath::FrameAreaReuse::full;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
@@ -197,6 +199,7 @@ const char *usage =
     "  [--area-temporal-cache on|off (exact memoization; default: on)]\n"
     "  [--area-direct-continuation canonical|compact|collector (experimental; default: "
     "canonical)]\n"
+    "  [--enhanced-shade-roles on|off] [--shade-max-threads 0..1024 (experimental)]\n"
     "  [--area-direct-split on|off (experimental N0/E1 reuse plus fresh residual)]\n"
     "  [--area-suffix-cache on|off (Enhanced sequential suffix replay; default: on)]\n"
     "  [--selective-layout interleaved|blocks64|surface-pairs (default: interleaved)]\n"
@@ -399,6 +402,13 @@ std::string parse(int argc, char **argv, Options &o) {
             if (value != "on" && value != "off")
                 return "area suffix cache must be on or off";
             o.enhanced_suffix_cache = value == "on";
+        } else if (key == "--enhanced-shade-roles") {
+            if (value != "on" && value != "off")
+                return "enhanced shade roles must be on or off";
+            o.enhanced_shade_roles = value == "on";
+        } else if (key == "--shade-max-threads") {
+            if (!integer(value, o.shade_max_threads) || o.shade_max_threads > 1024)
+                return "shade max threads must be 0 through 1024";
         } else if (key == "--area-direct-continuation") {
             if (value != "canonical" && value != "compact" && value != "collector")
                 return "area direct continuation must be canonical, compact or collector";
@@ -601,6 +611,17 @@ std::string parse(int argc, char **argv, Options &o) {
             o.spectral_transport == rypath::SpectralTransportSelection::packet)
             return "contribution path domain requires a PBRT scene with effective hero transport";
     }
+    if ((o.enhanced_shade_roles || o.shade_max_threads) &&
+        (o.execution != rypath::FrameExecution::wavefront ||
+         o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.packet_layout != rypath::FramePacketLayout::packed || o.packet_events != 1 ||
+         o.selective_reuse != rypath_selective::Mode::full || o.fresh_direct_collector ||
+         o.compact_direct_residual))
+        return "shade role/thread specialization requires packed one-event full-domain Enhanced "
+               "wavefront Area without compact direct continuation";
+    if (o.shade_max_threads && o.shade_max_threads < o.group_width)
+        return "shade max threads must cover group width";
     if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs))
         return "fresh direct collector requires direct split, "
                "uncompressed pairs";
@@ -1280,6 +1301,8 @@ struct Report {
             << ",\"requested_area_stencil\":"
             << quote(rypath::frame_area_stencil_name(options.area_stencil))
             << ",\"estimator\":" << quote(estimator_name(options.estimator))
+            << ",\"enhanced_shade_roles\":" << (options.enhanced_shade_roles ? "true" : "false")
+            << ",\"shade_max_threads\":" << options.shade_max_threads
             << ",\"requested_area_direct_continuation\":"
             << quote(rypath::frame_direct_continuation_name(options.compact_direct_residual,
                                                             options.fresh_direct_collector))
@@ -2154,6 +2177,8 @@ int run(const Options &options) {
         config.enhanced_direct_split = options.enhanced_direct_split;
         config.compact_direct_residual = options.compact_direct_residual;
         config.fresh_direct_collector = options.fresh_direct_collector;
+        config.enhanced_shade_roles = options.enhanced_shade_roles;
+        config.shade_max_threads = options.shade_max_threads;
         config.compact_enhanced_pairs = options.compact_enhanced_pairs;
         config.spatial_mode = options.spatial_mode;
         config.area_reuse = options.area_reuse;

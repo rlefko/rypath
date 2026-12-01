@@ -2055,6 +2055,50 @@ void enhanced_atlas_mean_controls() {
              "Independent-seed reciprocal/paired raw mean smoke gate");
     }
 }
+void enhanced_shade_role_controls() {
+    for (unsigned fixture = 0; fixture < 2; ++fixture) {
+        auto scene = fixture == 0 ? enhanced_cavity() : dispersive();
+        for (const auto replay : {FrameContributionReplay::full, FrameContributionReplay::prefix}) {
+            auto off = enhanced_config();
+            off.width = 7;
+            off.height = 5;
+            off.capacity = 7;
+            off.quantum = 1;
+            off.group_width = 64;
+            off.area_stencil = FrameAreaStencil::paired_gaussian16;
+            off.mutation_steps = replay == FrameContributionReplay::prefix ? 1 : 0;
+            off.contribution_replay = replay;
+            off.cache_temporal_evaluations = false;
+            off.compact_enhanced_pairs = true;
+            auto on = off;
+            on.enhanced_shade_roles = true;
+            on.shade_max_threads = 64;
+            auto pair = FrameSessionTestAccess::build_shared_scene(scene, off, on);
+            need(pair.status == GeometryStatus::success && pair.shared_renderer &&
+                     pair.independent_history && pair.independent_owned_records,
+                 pair.diagnostic);
+            for (unsigned frame = 0; frame < 3; ++frame) {
+                const auto sample = high_sample + frame;
+                const auto a =
+                    enhanced_capture(*pair.sessions[0], off, scene.max_depth, frame, sample);
+                const auto b =
+                    enhanced_capture(*pair.sessions[1], on, scene.max_depth, frame, sample);
+                exact(a.image, b.image);
+                need(a.info.completed_samples == b.info.completed_samples &&
+                         a.info.completed_evaluations == b.info.completed_evaluations &&
+                         a.info.mutation_accepts == b.info.mutation_accepts &&
+                         a.info.enhanced_suffix_hits == b.info.enhanced_suffix_hits &&
+                         a.info.enhanced_suffix_misses == b.info.enhanced_suffix_misses,
+                     "Role specialization preserves accounting, mutation and suffix decisions");
+                atlas_snapshot_equal(
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], frame),
+                    FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], frame));
+            }
+            std::cout << "shade_roles fixture=" << fixture << " replay=" << unsigned(replay)
+                      << " exact raw/history/records passed" << std::endl;
+        }
+    }
+}
 void enhanced_atlas_controls() {
     // Paired spatial domains are also valid in the existing summed and
     // contribution carriers; these tiny cold runs exercise both typed ABIs.
@@ -3516,6 +3560,7 @@ void direct_collector_camera_controls() {
 
 int main(int argc, char **argv) {
     try {
+        const bool shade_roles = argc == 2 && std::string_view(argv[1]) == "--enhanced-shade-roles";
         const bool collector = argc == 2 && std::string_view(argv[1]) == "--direct-collector";
         const bool collector_boundaries =
             argc == 2 && std::string_view(argv[1]) == "--direct-collector-boundaries";
@@ -3538,7 +3583,7 @@ int main(int argc, char **argv) {
         const bool enhanced_pairs = argc == 2 && std::string_view(argv[1]) == "--enhanced-pairs";
         const bool enhanced_suffix = argc == 2 && std::string_view(argv[1]) == "--enhanced-suffix";
         const bool enhanced_hybrid = argc == 2 && std::string_view(argv[1]) == "--enhanced-hybrid";
-        need(argc == 1 || collector || collector_boundaries || direct_boundaries ||
+        need(argc == 1 || shade_roles || collector || collector_boundaries || direct_boundaries ||
                  compact_direct || direct_split || adaptive_cap || event_counts ||
                  contribution_only || enhanced_only || enhanced_nee || enhanced_hybrid ||
                  enhanced_suffix || enhanced_pairs || enhanced_motion || enhanced_atlas ||
@@ -3561,6 +3606,10 @@ int main(int argc, char **argv) {
         need(capability.status == GeometryStatus::success && capability.scene,
              capability.diagnostic);
         capability.scene.reset();
+        if (shade_roles) {
+            enhanced_shade_role_controls();
+            return 0;
+        }
         if (collector_boundaries) {
             direct_split_boundaries(true);
             direct_collector_camera_controls();

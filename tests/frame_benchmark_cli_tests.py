@@ -45,6 +45,17 @@ assert "--area-path-domain summed|contribution|enhanced" in help_text
 assert "--area-contribution-replay full|prefix" in help_text
 assert "--area-temporal-cache on|off" in help_text
 assert "--area-suffix-cache on|off" in help_text
+assert "--enhanced-shade-roles on|off" in help_text
+assert "--shade-max-threads 0..1024" in help_text
+for value in ("yes", "On", ""):
+    result = invoke(["--demo", "--output", "x.json", "--enhanced-shade-roles", value])
+    assert "enhanced shade roles must be on or off" in result.stderr
+for value in ("-1", "1025", "64x"):
+    result = invoke(["--demo", "--output", "x.json", "--shade-max-threads", value])
+    assert "shade max threads must be 0 through 1024" in result.stderr
+for flag, value in (("--enhanced-shade-roles", "on"), ("--shade-max-threads", "64")):
+    result = invoke(["--demo", "--output", "x.json", flag, value])
+    assert "shade role/thread specialization requires" in result.stderr
 assert "--area-direct-split on|off" in help_text
 assert "--area-direct-continuation canonical|compact|collector" in help_text
 for value in ("invalid", "Compact", ""):
