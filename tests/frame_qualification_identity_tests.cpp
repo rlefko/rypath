@@ -51,7 +51,7 @@ void primary_hit_controls() {
     auto c = config();
     auto f = enhanced();
     f.primary_hit_counts = {2, 1, 5, 5};
-    f.primary_hit_cache_bytes = 2 * 6 * sizeof(primary_hit_wire::Entry);
+    f.primary_hit_cache_bytes = 2 * sizeof(primary_hit_wire::Entry) * 6;
     check(!valid_frame_qualification_identity(c, f, 6), "unrequested primary-hit cache rejected");
     c.primary_hit_reuse = true;
     check(valid_frame_qualification_identity(c, f, 6), "primary-hit cache identity accepted");
