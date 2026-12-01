@@ -8,10 +8,10 @@ namespace rypath {
 // Prove the entire uploaded graph, including dormant nodes. Camera rebasing
 // changes mapping data only, so this immutable kind/type proof remains valid.
 inline bool frame_proves_leaf_texture_graphs(const RenderScene &scene, const FrameConfig &c) {
-    const bool covered_estimator =
-        c.estimator == FrameEstimator::independent ||
-        (c.estimator == FrameEstimator::area_replay &&
-         c.area_path_domain == FrameAreaPathDomain::enhanced && c.mutation_steps == 0);
+    const bool covered_estimator = c.estimator == FrameEstimator::independent ||
+                                   (c.estimator == FrameEstimator::area_replay &&
+                                    c.area_path_domain == FrameAreaPathDomain::enhanced &&
+                                    (c.mutation_steps == 0 || c.mutation_steps == 1));
     if (c.force_generic_texture_graphs || c.execution != FrameExecution::wavefront ||
         c.intersection_profile != IntersectionProfile::native ||
         c.packet_layout != FramePacketLayout::packed || c.packet_events != 1 ||
