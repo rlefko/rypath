@@ -5,7 +5,7 @@ The native viewer accepts the same option and records the selected policy and la
 It can perform more fresh transport work and changes individual sample values.
 `canonical` remains the default in frame sessions, the frame benchmark and pipeline
 qualification. This experiment changes no BSDF, physical throughput, canonical
-path coordinates or independent PT reference. It makes no quality or speed claim.
+path coordinates or independent PT reference. The measurements below compare it with canonical discovery.
 
 ## Proposal And Weight
 
@@ -72,7 +72,7 @@ readouts reproduce the corresponding means. It also checks unchanged diffuse
 survival and rejection of malformed prior probability at a unit gate.
 
 The same-AS control uses independent histories, 49 pixels, capacity 11, zero and
-three mutations, and three consecutive frames in an all-diffuse cavity. It
+four mutations, and three consecutive frames in an all-diffuse cavity. It
 requires exact raw XYZ, weighted history/temporal tuples and work, mutation and
 suffix accounting.
 
@@ -92,6 +92,78 @@ test requires its positive canonical endpoint, so compensation cannot pass
 vacuously. This AS test address was selected for branch coverage, not mean
 evidence.
 
+On the M4 Max, 54 same-AS submissions passed with Metal API validation.
+The all-diffuse raw pixels, weighted reservoir tuples and accounting were
+identical under both policies at zero and four mutation steps. In the
+transmitted-emitter fixture, the unit gate reached the emitter in 21 of 21
+trials. The canonical gate reached it once with the expected 16-fold weight
+(Y 215.993 versus 13.4995). The standalone material/import and bidirectional
+reconstruction-history rejection checks also passed.
+
 GPU checks use Metal API validation and the shared exclusive GPU lock. Retain
 source/binary hashes and per-test output with each measured receipt. Broader
 transmissive-scene quality and performance measurements remain separate work.
+
+## Pavilion night
+
+![Five matched Pavilion night views with roof and pool detail](images/pavilion-night-delta-discovery.png)
+
+Each column uses the same native 960×540 raster, camera, seed and display
+transform. The two signed columns use history 64 and five spatial iterations.
+At submission 104 the canonical raw roof mean was 0.02624, compared with 0.00814
+under unit delta survival. The signed estimates were 0.01384 and 0.00555. The
+displayed reference is the independent full frame at 512 SPP. The larger,
+independent roof measurement averages 0.00555 over eight batches of 1,024 SPP
+(batch standard error 0.00053).
+
+The original 224-frame sequence contained a diffuse–mirror–glass–emitter
+path selected at frame 82. Canonical discovery survived its three gates with
+probability 0.18443. At twice the 8,192-SPP reference mean, raw exceedances
+fell from 42 frames to eight, and signed exceedances fell from 64 to zero.
+Mean positive *regional mean* excess fell from 0.00462 to 0.00058 before
+denoising and from 0.00320 to 0.000009 after signed reconstruction. Over
+the same frames, whole-image signed RGB MSE against the 512-SPP full-frame
+reference rose 1.6%, and raw MSE rose 5.9%. These are fixed-frame diagnostics
+on the sequence that motivated the experiment. Fine pool ripple gain against
+the corrected 8,192-SPP pool crop was 0.909 for canonical signed history and
+0.913 for unit delta survival.
+
+A separate native MetalFX timing on seed 10391 gave 322.7 ms/frame under
+canonical discovery and 330.3 ms/frame under unit delta survival (96 measured
+stationary frames after eight warm-ups). Both attempted one mutation per pixel.
+A native cold submission from the public implementation matched the research
+build in all 1,555,200 raw RGB float words. The two sessions independently
+built their acceleration structures. They also matched in all 518,400
+mutation attempts, 166,896 accepts, 957,692 physical evaluations and 597,508
+analytic nulls. The next submission matched the trial in all transition
+counters, including 1,036,800 cached evaluations and 237,208 accepted
+mutations. A separate native viewer run reported law 2 on all eight
+submissions and displayed all six measured frames after warm-up.
+The renderer still defaults to canonical discovery.
+
+## Held-out comparison
+
+Each of eight new seed sessions traced the same static view for 96 submissions. After eight warm-up submissions, each arm had 20.0 seconds of measured signed-pipeline time. The score integrates the last completed image over the viewing interval. A slow frame leaves the previous image visible. Raw and signed use the same presentation clock. MSE uses signed-linear RGB and an independent 512-SPP full-raster reference. Regional excursions below use the corrected 8,192-SPP mean.
+
+| Quantity | Canonical | Unit delta | Paired change [approx. 95% interval] |
+|---|---:|---:|---:|
+| Completed submissions | 58 | 56.75 | -1.25 [-1.637, -0.863] |
+| Raw full-frame MSE | 1.2825 | 1.23 | -0.052513 [-0.19216, 0.087138] |
+| Signed full-frame MSE | 0.8587 | 0.81907 | -0.039628 [-0.25983, 0.18057] |
+| Raw roof time above 2× (s) | 0 | 0.65904 | 0.65904 [-0.50014, 1.8182] |
+| Signed roof time above 2× (s) | 0 | 0 | 0 [0, 0] |
+| Signed positive regional roof excess | 8.7066e-05 | 9.5096e-05 | 8.0301e-06 [-0.00024424, 0.0002603] |
+| Signed stone time above 2× (s) | 0 | 0 | 0 [0, 0] |
+| Signed lantern MSE | 84.067 | 85.23 | 1.1628 [0.50826, 1.8173] |
+| Signed pool MSE | 15.383 | 15.483 | 0.099964 [0.054894, 0.14503] |
+
+Intervals above are paired Student-t intervals over eight independent seed sessions. The reference is held fixed. A zero interval means neither arm exceeded the threshold in the observed window. Eight sessions leave unobserved rare events possible.
+
+Pool contrast was also measured at the common 96th submission. The reference signal power uses only cross-products of independent batches. Approximate intervals below include seed and reference-batch variation using separate leave-one-out estimates. A gain of 1 means the measured image retains the reference-aligned spatial contrast in that band.
+
+| Signed pool band | Canonical gain [interval] | Unit delta gain [interval] | Paired gain change [interval] |
+|---|---:|---:|---:|
+| Fine | 0.937 [0.862, 1.012] | 0.937 [0.861, 1.012] | -0.00039 [-0.00094, +0.00016] |
+| Medium | 0.967 [0.908, 1.027] | 0.967 [0.907, 1.027] | -0.00018 [-0.00088, +0.00051] |
+
+Neither signed arm crossed the roof threshold during the eight held-out viewing intervals. The whole-frame MSE difference is uncertain, and both lantern and pool MSE increased. The fine-ripple contrast interval extends below the 0.90 acceptance bound. These results support keeping the experiment opt-in. These held-out tests cover Pavilion night and a static camera. Cornell, Prism, Pavilion day and motion have not been qualified under the alternate discovery law.
