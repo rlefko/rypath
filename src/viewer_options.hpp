@@ -23,6 +23,7 @@ struct Options {
     FrameMutationPolicy mutation_policy = FrameMutationPolicy::automatic;
     FrameAreaStencil area_stencil = FrameAreaStencil::automatic;
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
+    FrameAreaDiscovery area_discovery = FrameAreaDiscovery::canonical;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     bool enhanced_temporal_reprojection = false;
     bool enhanced_direct_split = false, compact_direct_residual = false, compact_selective = false,

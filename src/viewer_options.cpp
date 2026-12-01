@@ -40,6 +40,8 @@ const char *usage() {
            "auto|adjacent|reciprocal16|paired-gaussian16\n"
            "  --area-path-domain summed|contribution|enhanced --area-contribution-replay "
            "full|prefix\n"
+           "  --area-discovery canonical|delta-unit  fresh Enhanced path survival (default: "
+           "canonical)\n"
            "  --area-temporal-reprojection off|dual  Enhanced motion donor selection (default: "
            "off)\n"
            "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
@@ -86,6 +88,7 @@ FrameConfig frame_configuration(const Options &o) {
     c.area_stencil = o.area_stencil;
     c.mutation_steps = o.estimator == FrameEstimator::area_replay ? o.mutation_steps : 0;
     c.area_path_domain = o.area_path_domain;
+    c.area_discovery = o.area_discovery;
     c.contribution_replay = o.contribution_replay;
     c.enhanced_temporal_reprojection = o.enhanced_temporal_reprojection;
     c.spatial_mode = o.spatial_mode;
@@ -253,6 +256,11 @@ std::string parse_options(int argc, char **argv, Options &o) {
             o.area_path_domain = value == "summed"         ? FrameAreaPathDomain::summed
                                  : value == "contribution" ? FrameAreaPathDomain::contribution
                                                            : FrameAreaPathDomain::enhanced;
+        } else if (key == "--area-discovery") {
+            const auto policy = parse_frame_area_discovery(value);
+            if (!policy)
+                return "unknown Area discovery policy";
+            o.area_discovery = *policy;
         } else if (key == "--area-contribution-replay") {
             if (value != "full" && value != "prefix")
                 return "contribution replay must be full or prefix";
@@ -383,6 +391,8 @@ std::string parse_options(int argc, char **argv, Options &o) {
          o.area_path_domain != FrameAreaPathDomain::enhanced ||
          o.area_stencil != FrameAreaStencil::paired_gaussian16))
         return "stochastic spatial modes require Enhanced paired-gaussian16";
+    if (auto reason = validate_frame_area_discovery(frame_configuration(o)); !reason.empty())
+        return reason;
     if (seen.contains("--variance-policy") && o.reconstruction != ReconstructionMode::temporal)
         return "variance policy requires temporal reconstruction";
     if (!o.help && o.demo == !o.scene.empty())

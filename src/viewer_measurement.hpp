@@ -180,6 +180,7 @@ inline std::string measurement_report(const Options &o,
         << json_string(rypath::frame_direct_continuation_name(o.compact_direct_residual,
                                                               o.fresh_direct_collector))
         << ",\"requested_fresh_direct_collector\":" << (o.fresh_direct_collector ? "true" : "false")
+        << ",\"area_discovery\":" << json_string(frame_area_discovery_name(o.area_discovery))
         << ",\"area_path_domain\":" << json_string(frame_area_path_domain_name(o.area_path_domain))
         << ",\"selective_reuse\":" << json_string(rypath_selective::name(o.selective_reuse))
         << ",\"selective_execution\":" << json_string(o.compact_selective ? "compact" : "mixed")
@@ -303,7 +304,10 @@ inline std::string measurement_report(const Options &o,
             << ",\"direct_collector_law\":" << f.effective.direct_collector_law
             << ",\"direct_collector_state_bytes\":" << f.effective.direct_collector_state_bytes
             << ",\"direct_residual_paths\":" << f.effective.direct_residual_paths;
-        out << ",\"effective_area_stencil\":"
+        out << ",\"effective_area_discovery\":"
+            << json_string(frame_area_discovery_name(f.effective.area_discovery))
+            << ",\"fresh_discovery_version\":" << f.effective.fresh_discovery_version
+            << ",\"effective_area_stencil\":"
             << json_string(frame_area_stencil_name(f.effective.area_stencil))
             << ",\"effective_mutation_policy\":"
             << json_string(frame_mutation_policy_name(f.effective.mutation_policy))

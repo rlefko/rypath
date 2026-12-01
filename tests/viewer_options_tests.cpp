@@ -135,6 +135,15 @@ void enhanced_configuration() {
                     viewer::frame_configuration(chosen).spatial_mode)) == mode,
                 "All spatial modes reach native viewer configuration");
     }
+    const auto delta =
+        accepted({"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain",
+                  "enhanced", "--area-discovery", "delta-unit"});
+    require(c.area_discovery == FrameAreaDiscovery::canonical &&
+                viewer::frame_configuration(delta).area_discovery == FrameAreaDiscovery::delta_unit,
+            "Viewer selects canonical and opt-in delta discovery");
+    rejected({"--scene", "fixture.pbrt", "--area-discovery", "delta-unit"},
+             "Delta-unit discovery requires");
+    rejected({"--scene", "fixture.pbrt", "--area-discovery", "invalid"}, "unknown Area discovery");
     const auto direct = viewer::frame_configuration(accepted(
         {"--scene", "fixture.pbrt", "--estimator", "area-replay", "--area-path-domain", "enhanced",
          "--area-contribution-replay", "prefix", "--mutations", "0", "--area-direct-split", "on"}));

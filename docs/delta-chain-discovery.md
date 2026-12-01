@@ -1,6 +1,7 @@
 # Delta Chain Discovery Experiment
 
 `--area-discovery delta-unit` explicitly changes fresh Enhanced Area sampling.
+The native viewer accepts the same option and records the selected policy and law in its measurement file and EXR captures.
 It can perform more fresh transport work and changes individual sample values.
 `canonical` remains the default in frame sessions, the frame benchmark and pipeline
 qualification. This experiment changes no BSDF, physical throughput, canonical
