@@ -618,6 +618,7 @@ struct MetalRenderScene::Impl {
     std::uint64_t reconstruction_preparation_limit = 8ull << 30;
     std::uint32_t native_hint_mode = 0;
     bool opaque_shadows = false;
+    bool primary_hit_geometry_eligible = false;
     std::size_t packet_payload_bytes = packet_wire::workspace_bytes;
     id<MTLBuffer> patches = nil;
     id<MTLBuffer> materials = nil;
@@ -3063,6 +3064,17 @@ struct FrameSession::Impl {
         camera_scene.perspective_lens = scene.perspective_lens;
         camera_scene.filter = scene.filter;
         auto &r = *renderer->impl_;
+        if (config.primary_hit_reuse &&
+            (config.execution != FrameExecution::wavefront ||
+             config.estimator != FrameEstimator::area_replay ||
+             config.area_path_domain != FrameAreaPathDomain::enhanced ||
+             config.packet_layout != FramePacketLayout::packed || config.packet_events != 1 ||
+             config.intersection_profile != IntersectionProfile::native ||
+             config.area_reuse != FrameAreaReuse::full || config.enhanced_direct_split ||
+             config.enhanced_temporal_reprojection ||
+             config.selective_reuse != rypath_selective::Mode::full ||
+             !r.primary_hit_geometry_eligible || !has_proven_vacuum_media(scene)))
+            return "Primary hit reuse requires opaque vacuum native packed Enhanced Area";
         if ((config.packet_events != 1 || config.packet_layout != FramePacketLayout::packed) &&
             !r.parameters.packet_transport)
             return "Packet scheduling controls require effective packet transport";
@@ -6328,22 +6340,6 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
             "Enhanced history cap must be 1 through 20 and requires Enhanced Area replay";
         return result;
     }
-    if (config.primary_hit_reuse &&
-        (config.execution != FrameExecution::wavefront ||
-         config.estimator != FrameEstimator::area_replay ||
-         config.area_path_domain != FrameAreaPathDomain::enhanced ||
-         config.packet_layout != FramePacketLayout::packed || config.packet_events != 1 ||
-         config.intersection_profile != IntersectionProfile::native ||
-         config.area_reuse != FrameAreaReuse::full || config.enhanced_direct_split ||
-         config.enhanced_temporal_reprojection ||
-         config.selective_reuse != rypath_selective::Mode::full ||
-         !select_shadow_traversal(scene, scene.geometry, config.intersection_profile,
-                                  ShadowTraversal::query)
-              .eligible ||
-         !has_proven_vacuum_media(scene))) {
-        result.diagnostic = "Primary hit reuse requires opaque vacuum native packed Enhanced Area";
-        return result;
-    }
     if (config.exact_mutation_reuse &&
         (config.execution != FrameExecution::wavefront ||
          config.estimator != FrameEstimator::area_replay ||
@@ -7016,6 +7012,7 @@ RenderBuildResult build_metal_renderer(const RenderScene &scene,
                               ? @"rypath_render_packets"
                               : (impl->parameters.instance_count == 0 ? @"rypath_render_sky"
                                                                       : @"rypath_render_paths");
+        impl->primary_hit_geometry_eligible = shadow_selection.eligible;
         impl->opaque_shadows = shadow_selection.effective == ShadowTraversal::opaque_auto;
         if (impl->opaque_shadows &&
             !metal::verify_opaque_shadow_capability(library, entry, result.diagnostic))

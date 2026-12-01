@@ -430,6 +430,12 @@ void primary_hit_controls() {
          "Combined role, cache and import profile same-AS control");
     c.mutation_steps = 0;
     need(paired(fixture(), c, {}) == 0, "Zero mutation never reads primary cache");
+    auto invalid_geometry = fixture();
+    invalid_geometry.geometry.meshes[0].triangles[0][2] = UINT32_MAX;
+    const auto invalid = build_frame_session(invalid_geometry, c);
+    need(invalid.status != GeometryStatus::success &&
+             invalid.diagnostic.find("out-of-range vertex index") != std::string::npos,
+         "Validate geometry before proving primary-hit reuse");
     const auto masked = build_frame_session(leaves(false), c);
     need(masked.status != GeometryStatus::success &&
              masked.diagnostic.find("Primary hit reuse requires") != std::string::npos,
