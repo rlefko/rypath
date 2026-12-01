@@ -90,6 +90,11 @@ target_include_directories(rypath_frame_statistics_tests PRIVATE "${CMAKE_SOURCE
 rypath_configure_host_target(rypath_frame_statistics_tests)
 add_test(NAME frame.statistics COMMAND rypath_frame_statistics_tests)
 
+add_executable(rypath_frame_benchmark_contract_tests frame_benchmark_contract_tests.cpp)
+target_include_directories(rypath_frame_benchmark_contract_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
+rypath_configure_host_target(rypath_frame_benchmark_contract_tests)
+add_test(NAME frame.benchmark_contract COMMAND rypath_frame_benchmark_contract_tests)
+
 add_executable(rypath_frame_motion_tests frame_motion_tests.cpp)
 target_include_directories(rypath_frame_motion_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 rypath_configure_host_target(rypath_frame_motion_tests)

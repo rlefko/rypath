@@ -2,6 +2,7 @@
 #include "area_evaluation_context.hpp"
 #include "area_wire.h"
 #include "coherent_film_jitter.hpp"
+#include "frame_benchmark_contract.hpp"
 #include "frame_benchmark_motion.hpp"
 #include "frame_sampling_identity.hpp"
 #include "frame_session.hpp"
@@ -1497,19 +1498,11 @@ struct Report {
                     : "null")
             << ",\"requested_area_pair_compaction\":"
             << (options.compact_enhanced_pairs ? "true" : "false") << ",\"area_pair_compaction\":"
-            << (options.execution == rypath::FrameExecution::wavefront &&
-                        options.estimator == rypath::FrameEstimator::area_replay &&
-                        options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                        (options.compact_enhanced_pairs || options.exact_mutation_reuse)
-                    ? "true"
-                    : "false")
+            << (rypath::frame_benchmark::expected_pair_compaction(options) ? "true" : "false")
             << ",\"effective_area_pair_compaction\":"
             << (area_path_domain_effective
-                    ? (options.execution == rypath::FrameExecution::wavefront &&
-                               options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                               (options.compact_enhanced_pairs || options.exact_mutation_reuse)
-                           ? "true"
-                           : "false")
+                    ? (rypath::frame_benchmark::expected_pair_compaction(options) ? "true"
+                                                                                  : "false")
                     : "null")
             << ",\"requested_area_temporal_reprojection\":"
             << quote(options.enhanced_temporal_reprojection ? "dual" : "off")
@@ -2430,6 +2423,9 @@ int run(const Options &options) {
                                    info.stochastic_canonical_atlas == spatial_selection.canonical
                              : info.stochastic_forward_atlas == 0 &&
                                    info.stochastic_canonical_atlas == 0);
+                    const bool pair_compaction_matches =
+                        info.enhanced_pair_compaction ==
+                        rypath::frame_benchmark::expected_pair_compaction(options);
                     observation.complete =
                         spatial_selection_valid && info.status == rypath::FrameStatus::complete &&
                         info.enhanced_suffix_cache ==
@@ -2455,11 +2451,7 @@ int run(const Options &options) {
                                                                     options.area_reuse,
                                                                     options.enhanced_history_cap)
                                  : 0u) &&
-                        info.enhanced_pair_compaction ==
-                            (options.execution == rypath::FrameExecution::wavefront &&
-                             options.estimator == rypath::FrameEstimator::area_replay &&
-                             options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                             options.compact_enhanced_pairs) &&
+                        pair_compaction_matches &&
                         info.compacted_null_evaluations <= info.analytic_null_evaluations &&
                         (info.enhanced_pair_compaction || info.compacted_null_evaluations == 0) &&
                         info.completed_samples == pixels && evaluation_counts &&
@@ -2615,6 +2607,9 @@ int run(const Options &options) {
                     observation.mutation_accepts = info.mutation_accepts;
                     observation.fresh_candidates = info.fresh_candidates;
                     observation.diagnostic = info.diagnostic;
+                    if (observation.diagnostic.empty() && !pair_compaction_matches)
+                        observation.diagnostic =
+                            "Frame pair compaction differs from effective benchmark request";
                     if (info.gpu_time_valid && std::isfinite(info.gpu_seconds) &&
                         info.gpu_seconds >= 0)
                         observation.gpu_seconds = info.gpu_seconds;
