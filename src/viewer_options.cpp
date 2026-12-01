@@ -26,6 +26,9 @@ const char *usage() {
            "  --capacity N  active path pool, 1 through 131072 (default: 65536)\n"
            "  --output-width W --output-height H  MetalFX output size (default: internal)\n"
            "  --frame-scheduling timer|completion  wake on GPU stage completion (default: timer)\n"
+           "  --enhanced-shade-roles on|off  compiled fresh/imported shade roles (default: off)\n"
+           "  --exact-mutation-reuse on|off  exact mutation evaluation reuse (default: off)\n"
+           "  --primary-hit-reuse on|off  opaque vacuum primary hit reuse (default: off)\n"
            "  --measurement-json PATH --warmup N  finite-run presentation report, fresh path\n"
            "  --workload static|motion|translation|rotation  deterministic per-frame camera\n"
            "  --motion-period N  repeat a translation or yaw excursion every N measured frames\n"
@@ -82,6 +85,9 @@ FrameConfig frame_configuration(const Options &o) {
     c.estimator = o.estimator;
     c.coating_proposal = o.coating_proposal;
     c.coherent_film_jitter = o.coherent_film_jitter;
+    c.enhanced_shade_roles = o.enhanced_shade_roles;
+    c.exact_mutation_reuse = o.exact_mutation_reuse;
+    c.primary_hit_reuse = o.primary_hit_reuse;
     c.mutation_policy = o.mutation_policy;
     c.area_stencil = o.area_stencil;
     c.mutation_steps = o.estimator == FrameEstimator::area_replay ? o.mutation_steps : 0;
@@ -232,6 +238,16 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 return "area direct continuation must be canonical, compact or collector";
             o.compact_direct_residual = value == "compact";
             o.fresh_direct_collector = value == "collector";
+        } else if (key == "--enhanced-shade-roles" || key == "--exact-mutation-reuse" ||
+                   key == "--primary-hit-reuse") {
+            if (value != "on" && value != "off")
+                return std::string(key) + " must be on or off";
+            if (key == "--enhanced-shade-roles")
+                o.enhanced_shade_roles = value == "on";
+            else if (key == "--exact-mutation-reuse")
+                o.exact_mutation_reuse = value == "on";
+            else
+                o.primary_hit_reuse = value == "on";
         } else if (key == "--area-direct-split") {
             if (value != "off" && value != "on")
                 return "area direct split must be off or on";
@@ -327,6 +343,19 @@ std::string parse_options(int argc, char **argv, Options &o) {
         } else
             return "unknown option: " + std::string(key);
     }
+    // The viewer fixes native packed one-event wavefront execution and full Area reuse.
+    // Scene opacity/vacuum and selected-library capabilities remain session admission checks.
+    if ((o.enhanced_shade_roles || o.exact_mutation_reuse || o.primary_hit_reuse) &&
+        (o.estimator != FrameEstimator::area_replay ||
+         o.area_path_domain != FrameAreaPathDomain::enhanced ||
+         o.selective_reuse != rypath_selective::Mode::full))
+        return "execution reuse/role options require full-domain Enhanced Area replay";
+    if (o.enhanced_shade_roles && (o.fresh_direct_collector || o.compact_direct_residual))
+        return "shade roles require canonical direct continuation";
+    if ((o.exact_mutation_reuse || o.primary_hit_reuse) && o.enhanced_direct_split)
+        return "exact mutation and primary hit reuse require unsplit Enhanced Area replay";
+    if (o.primary_hit_reuse && o.enhanced_temporal_reprojection)
+        return "primary hit reuse requires temporal reprojection off";
     if (o.coherent_film_jitter && (o.estimator != FrameEstimator::independent ||
                                    o.spectral_transport == SpectralTransportSelection::scalar ||
                                    o.spectral_transport == SpectralTransportSelection::packet))

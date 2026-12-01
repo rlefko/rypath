@@ -24,6 +24,9 @@ struct Options {
     FrameAreaStencil area_stencil = FrameAreaStencil::automatic;
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
+    bool enhanced_shade_roles = FrameConfig{}.enhanced_shade_roles;
+    bool exact_mutation_reuse = FrameConfig{}.exact_mutation_reuse;
+    bool primary_hit_reuse = FrameConfig{}.primary_hit_reuse;
     bool enhanced_temporal_reprojection = false;
     bool enhanced_direct_split = false, compact_direct_residual = false, compact_selective = false,
          fresh_direct_collector = false;
