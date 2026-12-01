@@ -30,7 +30,8 @@ void check_surface_pairs() {
                         g.status = sp::em::finite;
                         g.pixel_footprint = 1;
                         g.geometric_normal.z = 1;
-                        g.camera_relative_position = {float(id % width), float(id / width), 0};
+                        const auto row = id / width;
+                        g.camera_relative_position = {float(id % width), float(row), 0};
                     }
                     const auto dst = sp::donor(q, c.corner);
                     need(c.pixels[dst] != sp::em::absent && sp::donor(q, dst) == c.corner,
