@@ -1055,7 +1055,15 @@ void write_path_work(std::ostream &out, const rypath::FrameWorkDiagnostics &d) {
             out << "null";
         out << ",\"completed_evaluations\":" << p.completed_evaluations
             << ",\"boundary_active_sum\":" << p.boundary_active_sum
-            << ",\"boundary_active_max\":" << p.boundary_active_max
+            << ",\"imports\":{\"available\":" << (p.imports.available ? "true" : "false")
+            << ",\"structural_nulls\":" << p.imports.structural_nulls
+            << ",\"cached_mutations\":" << p.imports.cached_mutations
+            << ",\"generic_replay\":" << p.imports.categories[0]
+            << ",\"owned_endpoint\":" << p.imports.categories[1]
+            << ",\"interior\":" << p.imports.categories[2] << ",\"suffix_hits\":["
+            << p.imports.suffix_hits[0] << ',' << p.imports.suffix_hits[1] << ','
+            << p.imports.suffix_hits[2] << ']' << ",\"suffix_misses\":" << p.imports.suffix_misses
+            << '}' << ",\"boundary_active_max\":" << p.boundary_active_max
             << ",\"encode_seconds\":" << p.encode_seconds << ",\"gpu_seconds\":";
         if (p.gpu_time_valid)
             out << p.gpu_seconds;

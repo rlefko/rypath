@@ -33,7 +33,7 @@ namespace {
 using namespace rypath;
 namespace wf = wavefront_wire;
 namespace aw = area_wire;
-static_assert(wf::contract == 33 && sizeof(wf::Contract) == 120 && sizeof(wf::Config) == 104);
+static_assert(wf::contract == 34 && sizeof(wf::Contract) == 120 && sizeof(wf::Config) == 104);
 static_assert(wf::contribution_evaluation_id == 18 && wf::contribution_state_id == 19);
 static_assert(aw::contract == 25 && sizeof(aw::Contract) == 48 && sizeof(aw::Config) == 140);
 static_assert(contribution_wire::enhanced_canonical_law == 4 && enhanced_wire::record_version == 2);
@@ -44,7 +44,7 @@ static_assert(wf::enhanced_records_id == 20 && wf::enhanced_evaluation_id == 21 
               aw::paired_config_id == 16 && aw::previous_duplication_counts_id == 17);
 static_assert(sizeof(rypath_area_pair_atlas::Config) == 112 &&
               sizeof(rypath_area_pair_atlas::Entry) == 2);
-static_assert(sizeof(wf::Counters) == 84 && offsetof(wf::Counters, work_count) == 52 &&
+static_assert(sizeof(wf::Counters) == 96 && offsetof(wf::Counters, work_count) == 52 &&
               offsetof(wf::Config, compact_enhanced_pairs) == 56 &&
               offsetof(wf::Config, mapped_evaluation) == 60);
 static_assert(sizeof(enhanced_wire::Record) == 48 && sizeof(enhanced_wire::Reference) == 8 &&
@@ -2742,20 +2742,25 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
     const wf::Config config{4, 2, 0, render_wire::pbrt_model, 32, 0, 1, 0, 0, 0, 0.f, 0, 0,
                             0, 0, 0};
     const std::array<wf::Counters, 10> cases{{
-        {2, 2, 0, 4, 2, 0, 7, 2, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Valid two-owner
-                                                                             // continuation clears
-                                                                             // its range.
-        {2, 3, 0, 4, 1, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Output exceeds
-                                                                             // physical capacity.
-        {2, 1, 3, 4, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Free list exceeds
-                                                                             // physical capacity.
-        {2, 0, 0, 4, 5, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // More completions
-                                                                             // than pixels.
-        {2, 0, 0, 5, 4, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Allocator exceeds
-                                                                             // pixel domain.
-        {2, 0, 0, 4, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Lost work cannot
-                                                                             // become an empty
-                                                                             // successful queue.
+        {2, 2, 0, 4, 2, 0, 7, 2, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Valid two-owner
+                                                                                 // continuation
+                                                                                 // clears its
+                                                                                 // range.
+        {2, 3, 0, 4, 1, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Output exceeds
+                                                                                 // physical
+                                                                                 // capacity.
+        {2, 1, 3, 4, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Free list
+                                                                                 // exceeds physical
+                                                                                 // capacity.
+        {2, 0, 0, 4, 5, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // More completions
+                                                                                 // than pixels.
+        {2, 0, 0, 5, 4, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Allocator
+                                                                                 // exceeds pixel
+                                                                                 // domain.
+        {2, 0, 0, 4, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Lost work cannot
+                                                                                 // become an empty
+                                                                                 // successful
+                                                                                 // queue.
         {2,
          2,
          0,
@@ -2771,17 +2776,19 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
          0,
          0,
          0,
-         {0, 0, 0, 0}},                                                      // Producer overflow
-                                                                             // stays sticky.
-        {2, 2, 0, 4, 2, 0, 7, 0, 3, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Null completions
-                                                                             // exceed all
-                                                                             // completions.
-        {2, 2, 0, 4, 2, 0, 7, 0, 1, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Legacy mode cannot
-                                                                             // publish null
-                                                                             // completions.
-        {2, 2, 0, 4, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 1, {0, 0, 0, 0}}, // Cache receipt
-                                                                             // requires mutation
-                                                                             // mode.
+         {0, 0, 0, 0},
+         {}}, // Producer overflow
+              // stays sticky.
+        {2, 2, 0, 4, 2, 0, 7, 0, 3, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Null completions
+                                                                                 // exceed all
+                                                                                 // completions.
+        {2, 2, 0, 4, 2, 0, 7, 0, 1, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Legacy mode
+                                                                                 // cannot publish
+                                                                                 // null
+                                                                                 // completions.
+        {2, 2, 0, 4, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 1, {0, 0, 0, 0}, {}}, // Cache receipt
+                                                                                 // requires
+                                                                                 // mutation mode.
     }};
     for (std::size_t n = 0; n < cases.size(); ++n) {
         for (auto buffer : buffers)
@@ -2824,32 +2831,41 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
     auto prepare = metal::load_pipeline(device, library, @"rypath_wavefront_prepare_refill", why);
     require(prepare != nil, why);
     const std::array<wf::Counters, 14> refill_cases{{
-        {2, 0, 2, 2, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Full refill owns
-                                                                             // [2,4).
-        {2, 0, 2, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Partial final range
-                                                                             // owns [3,4).
-        {2, 0, 2, 4, 4, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Exhausted domain
-                                                                             // claims nothing.
-        {2, 1, 1, 3, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // One continuing owner
-                                                                             // plus one new owner.
-        {2, 2, 0, 2, 0, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // All owners continue;
-                                                                             // no free slots.
-        {0, 0, 0, 4, 4, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Extra encoded round
-                                                                             // after all work
-                                                                             // completed.
-        {2, 0, 3, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Invalid free count.
-        {2, 0, 2, 5, 5, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Invalid next owner.
-        {2, 0, 2, 2, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Completions exceed
-                                                                             // issued owners.
-        {2, 0, 1, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Lost active owner.
-        {2, 1, 1, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Continuing count
-                                                                             // disagrees with
-                                                                             // issued work.
-        {2, 0, 2, 2, 2, wf::queue_overflow, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}},
-        {2, 0, 2, 2, 2, 0, 7, 0, 3, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Null count cannot
-                                                                             // exceed completions.
-        {2, 0, 2, 2, 2, 0, 7, 0, 1, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}}, // Legacy null count is
-                                                                             // invalid.
+        {2, 0, 2, 2, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Full refill owns
+                                                                                 // [2,4).
+        {2, 0, 2, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Partial final
+                                                                                 // range owns
+                                                                                 // [3,4).
+        {2, 0, 2, 4, 4, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Exhausted domain
+                                                                                 // claims nothing.
+        {2, 1, 1, 3, 2, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // One continuing
+                                                                                 // owner plus one
+                                                                                 // new owner.
+        {2, 2, 0, 2, 0, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // All owners
+                                                                                 // continue; no
+                                                                                 // free slots.
+        {0, 0, 0, 4, 4, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Extra encoded
+                                                                                 // round after all
+                                                                                 // work completed.
+        {2, 0, 3, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Invalid free
+                                                                                 // count.
+        {2, 0, 2, 5, 5, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Invalid next
+                                                                                 // owner.
+        {2, 0, 2, 2, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Completions
+                                                                                 // exceed issued
+                                                                                 // owners.
+        {2, 0, 1, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Lost active
+                                                                                 // owner.
+        {2, 1, 1, 3, 3, 0, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Continuing count
+                                                                                 // disagrees with
+                                                                                 // issued work.
+        {2, 0, 2, 2, 2, wf::queue_overflow, 7, 0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}},
+        {2, 0, 2, 2, 2, 0, 7, 0, 3, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Null count
+                                                                                 // cannot exceed
+                                                                                 // completions.
+        {2, 0, 2, 2, 2, 0, 7, 0, 1, {0, 0, 0}, 0, 0, 0, 0, 0, {0, 0, 0, 0}, {}}, // Legacy null
+                                                                                 // count is
+                                                                                 // invalid.
     }};
     for (std::size_t n = 0; n < refill_cases.size(); ++n) {
         for (auto buffer : buffers)
@@ -2962,7 +2978,7 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
         }
     }
     auto contract_pipeline =
-        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v33", why);
+        metal::load_pipeline(device, library, @"rypath_wavefront_contract_v34", why);
     require(contract_pipeline != nil,
             "Wavefront v32 contract unavailable; rebuild the metallib: " + why);
     for (NSString *stale in @[
@@ -2976,10 +2992,11 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
              @"rypath_wavefront_contract_v25", @"rypath_wavefront_contract_v26",
              @"rypath_wavefront_contract_v27", @"rypath_wavefront_contract_v28",
              @"rypath_wavefront_contract_v29", @"rypath_wavefront_contract_v30",
-             @"rypath_wavefront_contract_v31", @"rypath_wavefront_contract_v32"
+             @"rypath_wavefront_contract_v31", @"rypath_wavefront_contract_v32",
+             @"rypath_wavefront_contract_v33"
          ])
         require([library newFunctionWithName:stale] == nil,
-                "Stale Wavefront stage entry must not advertise the v32 ABI");
+                "Stale Wavefront stage entry must not advertise the v34 ABI");
     auto contract_buffer = [device newBufferWithLength:sizeof(wf::Contract)
                                                options:MTLResourceStorageModeShared];
     require(contract_buffer != nil, "History contract allocation");

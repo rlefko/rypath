@@ -6,7 +6,7 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 33,
+    contract = 34,
     default_capacity = 65536,
     // Experimental explicit --capacity opt-in; default allocation remains unchanged.
     maximum_capacity = 131072,
@@ -21,7 +21,8 @@ enum : Word {
     selective_reuse_constant = 37,
     selective_pt_bundle_constant = 38,
     direct_fresh_constant = 40,
-    selective_direct_fresh_constant = 44
+    selective_direct_fresh_constant = 44,
+    import_categories_constant = 46
 };
 enum Failure : Word {
     invalid_config = 1u,
@@ -93,6 +94,8 @@ struct Counters {
     Counter queued_slots_lo, queued_slots_hi;
     Counter cached_completed;
     Counter primary_hit_counts[4];
+    // Profile-only generic, owned endpoint, and interior nonnull import owners.
+    Counter import_categories[3];
 };
 struct DispatchArguments {
     Word x, y, z;
@@ -110,7 +113,7 @@ struct Contract {
     Word suffix_entry_bytes, donor_bytes;
     Word direct_fresh_state_bytes, direct_fresh_state_alignment;
 };
-static_assert(sizeof(Config) == 104 && sizeof(Counters) == 84 && sizeof(DispatchArguments) == 12 &&
+static_assert(sizeof(Config) == 104 && sizeof(Counters) == 96 && sizeof(DispatchArguments) == 12 &&
                   sizeof(Contract) == 120,
               "Wavefront host/shader ABI");
 static_assert(contribution_evaluation_id == 18 && contribution_state_id == 19,
@@ -141,3 +144,6 @@ static_assert(__builtin_offsetof(rypath::wavefront_wire::Config, direct_split) =
                       76 &&
                   __builtin_offsetof(rypath::wavefront_wire::Config, fresh_direct_collector) == 80,
               "Wavefront v31 preserves combined direct and selective fields");
+
+static_assert(__builtin_offsetof(rypath::wavefront_wire::Counters, import_categories) == 84,
+              "Wavefront v34 appends profile-only import categories");
