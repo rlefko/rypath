@@ -20,7 +20,8 @@ enum : Word {
     direct_continuation_constant = 36,
     selective_reuse_constant = 37,
     selective_pt_bundle_constant = 38,
-    direct_fresh_constant = 40
+    direct_fresh_constant = 40,
+    selective_direct_fresh_constant = 44
 };
 enum Failure : Word {
     invalid_config = 1u,

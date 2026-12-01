@@ -31,6 +31,12 @@ Guide construction cost is included; static identical contexts reuse geometry.
 Finite-lens transport retains the existing primary-guide approximation.
 
 A selected pixel uses the existing Enhanced fresh discovery and temporal law.
+With `--area-direct-split on --area-direct-continuation collector`, its fresh
+trajectory instead follows the ordinary PT collector for D={N0,E1} and the
+complementary residual. Mixed execution does this in one wavefront. Compact
+execution partitions active and inactive owners into the collector and ordinary
+PT queues respectively. Each pixel still traces one complete fresh trajectory.
+The host checks function constant 44 on the selected collector shader before building the session. This distinguishes the combined path from libraries that implement full-coverage collection alone.
 An unselected pixel uses the ordinary PT path sum, including ordinary outer
 roulette, in the fresh dispatch. Its output is retained separately and restored
 at finalization. It is not the Enhanced fresh-only selected-contribution output.
@@ -153,3 +159,28 @@ The viewer accepts both selective flags, propagates them to immutable sessions,
 and reports requested/effective layouts, execution modes and physical route
 counts in measurements and captures. The integrated qualifier retains horizons,
 progressive raw metrics and protected ROI reporting alongside mask populations.
+
+### Geometry-matched spatial pairs
+
+`--selective-layout surface-pairs` keeps the interleaved routing mask. Each
+of the four spatial maps groups pixels into disjoint sets of up to four. Their
+horizontal and vertical separations are eight or sixteen pixels, so the
+partners of an interleaved selected pixel have the same routing rank. The
+existing map poses translate the cell origins. Cropping a cell at the image
+boundary removes only the out-of-frame endpoints.
+
+Each quartet compares its three possible pairings using deterministic
+center-ray geometry. Both endpoints must have finite geometry, matching root
+material, similar geometric normals, and a bounded displacement measured in
+pixel footprints. The rule maximizes the number of compatible pairs, then
+minimizes the symmetric geometric cost. An unmatched endpoint maps to itself.
+Both directions see the same ordered quartet, including at mask and image
+boundaries. Traced colors, reservoir weights and sampled film/lens points
+never enter the decision. The uniform draw among four maps, both reciprocal
+MIS terms, and independent transport on inactive pixels retain their existing
+laws. Marking the guide as needed also charges its generation to frame time.
+
+This is an experimental adaptation of
+[Compatibility-Guided Neighbor Selection for ReSTIR](https://research.nvidia.com/labs/rtr/publication/junkins2026compatibility/)
+that enforces reciprocal matching for the shared-map estimator. The published
+algorithm and its reported error reductions use a different neighborhood.

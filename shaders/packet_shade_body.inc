@@ -40,13 +40,15 @@ auto state = wavefront_load_packet(a, slot);
 #if defined(RYPATH_PACKET_SHADE_DIRECT_RESIDUAL)
 if (!a.config->compact_direct_residual || wavefront_selective_pt(a, state.sample.pixel) ||
     a.contribution_evaluation[state.sample.pixel].requested_slot !=
-        rypath_enhanced_path::fresh_slot || state.count < 3u)
+        rypath_enhanced_path::fresh_slot ||
+    state.count < 3u)
     return;
 #elif RYPATH_PACKET_SHADE_HERO && !RYPATH_PACKET_SHADE_SEPARATED
 if (rypath_enhanced_runtime::compact_direct_enabled(a.config->compact_direct_residual) &&
     !wavefront_selective_pt(a, state.sample.pixel) &&
     a.contribution_evaluation[state.sample.pixel].requested_slot ==
-        rypath_enhanced_path::fresh_slot && state.count >= 3u)
+        rypath_enhanced_path::fresh_slot &&
+    state.count >= 3u)
     return;
 #endif
 // Keep the opt-in capability in every actual packed shade entry, including
@@ -113,10 +115,14 @@ if (a.contribution_evaluation[owner].requested_slot != rypath_enhanced_path::fre
     wavefront_fail(a, wf::invalid_sample);
     return;
 }
-if (state.count < 3u) {
-    auto collected = reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot];
-    rypath_direct_fresh_runtime::Sink sink{collected, a.cie, p, *a.config, owner,
-                                           a.enhanced_records, a.enhanced_evaluation};
+if (wavefront_selective_pt(a, owner)) {
+    // Inactive owners retain the complete ordinary sum and ordinary RNG law.
+    rypath_bdpt::packet_pt_step(resources, state, nullptr);
+} else if (state.count < 3u) {
+    auto collected =
+        reinterpret_cast<device rypath_direct_fresh::State *>(a.contribution_state)[slot];
+    rypath_direct_fresh_runtime::Sink sink{
+        collected, a.cie, p, *a.config, owner, a.enhanced_records, a.enhanced_evaluation};
     rypath_bdpt::packet_pt_step_direct_fresh(resources, state, &replay, sink);
     if (collected.failed) {
         wavefront_fail(a, wf::invalid_sample);
@@ -264,8 +270,13 @@ if (state.complete) {
     }
 #endif
 #if defined(RYPATH_PACKET_SHADE_DIRECT_FRESH)
-    a.direct_residual[pixel] = {value.x, value.y, value.z};
-    wavefront_publish(a, pixel, float3(0), false, true);
+    if (wavefront_selective_pt(a, pixel)) {
+        a.independent_xyz[pixel] = {value.x, value.y, value.z};
+        wavefront_publish(a, pixel, value);
+    } else {
+        a.direct_residual[pixel] = {value.x, value.y, value.z};
+        wavefront_publish(a, pixel, float3(0), false, true);
+    }
 #elif defined(RYPATH_PACKET_SHADE_DIRECT_RESIDUAL)
     const auto prefix = a.direct_residual[pixel];
     value += float3(prefix.x, prefix.y, prefix.z);

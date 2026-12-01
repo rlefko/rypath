@@ -350,8 +350,6 @@ def qualification_checks(executable):
         invalid += [collector_base + extra for extra in (
             ["--area-pair-compaction", "on"],
             ["--area-temporal-reprojection", "dual"],
-            ["--selective-reuse", "eighth", "--area-stencil", "paired-gaussian16",
-             "--area-spatial-mode", "stochastic-shared"],
             ["--selective-execution", "compact"],
             ["--selective-layout", "blocks64"],
         )]
@@ -369,6 +367,19 @@ def qualification_checks(executable):
         assert collector_report["settings"]["requested_area_direct_continuation"] == "collector"
         assert collector_report["settings"]["requested_fresh_direct_collector"] is True
         assert not collector_report["complete"] and not list(collector_destination.glob("*.exr"))
+        for mask in ("eighth", "quarter"):
+            selected_destination = root / ("collector-" + mask + "-source-failure")
+            arguments = [str(selected_destination) if item == destination else item
+                         for item in collector_base]
+            result = run(executable, arguments + ["--selective-reuse", mask,
+                         "--area-stencil", "paired-gaussian16",
+                         "--area-spatial-mode", "stochastic-shared"])
+            assert result.returncode != 0
+            report = json.loads((selected_destination / "summary.json").read_text(),
+                                object_pairs_hook=unique_object)
+            assert report["settings"]["requested_fresh_direct_collector"] is True
+            assert report["settings"]["requested_selective_reuse"] == mask
+            assert not report["complete"]
         existing = root / "existing"
         existing.mkdir()
         sentinel = existing / "summary.json"

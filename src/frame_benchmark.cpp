@@ -199,7 +199,7 @@ const char *usage =
     "canonical)]\n"
     "  [--area-direct-split on|off (experimental N0/E1 reuse plus fresh residual)]\n"
     "  [--area-suffix-cache on|off (Enhanced sequential suffix replay; default: on)]\n"
-    "  [--selective-layout interleaved|blocks64 (default: interleaved)]\n"
+    "  [--selective-layout interleaved|blocks64|surface-pairs (default: interleaved)]\n"
     "  [--selective-execution mixed|compact (default: mixed)]\n"
     "  [--selective-reuse full|eighth|quarter|half|guide (experimental Area routing)]\n"
     "  [--area-reuse full|fresh (Enhanced fresh diagnostic; default: full)]\n"
@@ -409,9 +409,9 @@ std::string parse(int argc, char **argv, Options &o) {
                 return "area direct split must be on or off";
             o.enhanced_direct_split = value == "on";
         } else if (key == "--selective-layout") {
-            if (value != "interleaved" && value != "blocks64")
-                return "selective layout must be interleaved or blocks64";
-            o.selective_tile_size = value == "blocks64" ? 64u : 1u;
+            if (!rypath_selective::parse_layout(value))
+                return "selective layout must be interleaved, blocks64 or surface-pairs";
+            o.selective_tile_size = rypath_selective::parse_layout(value);
         } else if (key == "--selective-execution") {
             if (value != "mixed" && value != "compact")
                 return "selective execution must be mixed or compact";
@@ -601,9 +601,9 @@ std::string parse(int argc, char **argv, Options &o) {
             o.spectral_transport == rypath::SpectralTransportSelection::packet)
             return "contribution path domain requires a PBRT scene with effective hero transport";
     }
-    if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs ||
-                                     o.selective_reuse != rypath_selective::Mode::full))
-        return "fresh direct collector requires direct split, full coverage and uncompressed pairs";
+    if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs))
+        return "fresh direct collector requires direct split, "
+               "uncompressed pairs";
     if (o.compact_direct_residual && !o.enhanced_direct_split)
         return "compact direct continuation requires direct split";
     if (o.enhanced_direct_split &&
@@ -2338,7 +2338,8 @@ int run(const Options &options) {
                              options.estimator == rypath::FrameEstimator::area_replay &&
                              options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
                              (options.enhanced_temporal_reprojection ||
-                              options.selective_reuse == rypath_selective::Mode::guide)) &&
+                              rypath_selective::needs_geometry(options.selective_reuse,
+                                                               options.selective_tile_size))) &&
                         info.enhanced_history_cap ==
                             (options.area_path_domain == rypath::FrameAreaPathDomain::enhanced
                                  ? rypath::frame_temporal_reuse_cap(options.estimator,

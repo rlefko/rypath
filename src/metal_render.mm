@@ -153,7 +153,7 @@ bool frame_motion_enabled(const FrameConfig &config) {
            config.estimator == FrameEstimator::area_replay &&
            config.area_path_domain == FrameAreaPathDomain::enhanced &&
            (config.enhanced_temporal_reprojection ||
-            config.selective_reuse == rypath_selective::Mode::guide);
+            rypath_selective::needs_geometry(config.selective_reuse, config.selective_tile_size));
 }
 namespace motion_wire = enhanced_motion_wire;
 namespace paired = rypath_area_pair_atlas;
@@ -3493,14 +3493,25 @@ struct FrameSession::Impl {
         if (config.fresh_direct_collector) {
             auto declaration =
                 [library newFunctionWithName:@"rypath_wavefront_shade_direct_fresh_v1"];
-            bool capable = false;
-            for (MTLFunctionConstant *value in declaration.functionConstantsDictionary.allValues)
+            bool capable = false, selective_capable = false;
+            for (MTLFunctionConstant *value in declaration.functionConstantsDictionary.allValues) {
                 capable |= value.index == wavefront_wire::direct_fresh_constant &&
                            value.type == MTLDataTypeBool;
+                selective_capable |=
+                    value.index == wavefront_wire::selective_direct_fresh_constant &&
+                    value.type == MTLDataTypeBool;
+            }
             if (!capable)
                 return "Metal shade kernel lacks fresh direct collector capability";
+            const bool selected = config.selective_reuse != rypath_selective::Mode::full;
+            if (selected && !selective_capable)
+                return "Metal shade kernel lacks selective direct collector capability";
             MTLFunctionConstantValues *fresh_constants = [transport_constants copy];
             const bool off = false, on = true;
+            if (selected)
+                [fresh_constants setConstantValue:&on
+                                             type:MTLDataTypeBool
+                                          atIndex:wavefront_wire::selective_direct_fresh_constant];
             [fresh_constants setConstantValue:&off
                                          type:MTLDataTypeBool
                                       atIndex:wavefront_wire::contribution_mode_constant];
@@ -6194,9 +6205,8 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
     }
     if (config.fresh_direct_collector &&
         (!config.enhanced_direct_split || config.compact_direct_residual ||
-         config.compact_enhanced_pairs || config.selective_reuse != rypath_selective::Mode::full)) {
-        result.diagnostic =
-            "Fresh direct collector requires direct split, full coverage and uncompressed pairs";
+         config.compact_enhanced_pairs)) {
+        result.diagnostic = "Fresh direct collector requires direct split and uncompressed pairs";
         return result;
     }
     if (config.compact_direct_residual && !config.enhanced_direct_split) {
@@ -6360,9 +6370,13 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
         // fresh extraction with the cold full arm's captured temporal reservoir.
         // Stencil changes spatial source domains, never an execution-only toggle.
         a.area_stencil == b.area_stencil && a.spatial_mode == b.spatial_mode &&
-        a.selective_reuse == b.selective_reuse && /* Compact/mixed is an explicit test-only
-                                                     execution oracle contrast. */
-        a.selective_tile_size == b.selective_tile_size &&
+        // A full-coverage collector is the oracle for the selected fresh tuple.
+        // Its layout is always dense; only the selected arm can carry a mask layout.
+        ((a.selective_reuse == b.selective_reuse &&
+          a.selective_tile_size == b.selective_tile_size) ||
+         (a.fresh_direct_collector && b.fresh_direct_collector &&
+          (a.selective_reuse == rypath_selective::Mode::full ||
+           b.selective_reuse == rypath_selective::Mode::full))) &&
         a.enhanced_history_cap == b.enhanced_history_cap;
     // A coating-policy contrast is an explicit statistical test arm, like the existing
     // fresh/full contrast above; all other physical configuration remains matched.

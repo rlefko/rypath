@@ -444,15 +444,19 @@ void large_pool_cases() {
     }
 }
 void selective_reuse_cases(bool direct = false, bool direct_compact = false, bool compact = false,
-                           unsigned tile = 1) {
+                           unsigned tile = 1, bool collector = false) {
     auto scene = diffuse(true);
     scene.spectral_transport = SpectralTransport::hero;
     scene.hero_wavelengths = HeroWavelengthSampling::visible;
+    if (collector) {
+        scene.filter = {PixelFilterKind::triangle, 1.f, .75f};
+        scene.perspective_lens = PerspectiveLens{.02f, 3.f};
+    }
     auto pt = configuration(FrameExecution::wavefront);
-    pt.width = tile == 64 ? 512 : 16;
-    pt.height = 8;
-    pt.capacity = tile == 64 ? 127 : 7;
-    pt.quantum = tile == 64 ? 4 : 1;
+    pt.width = tile == 64 ? 512 : tile == rypath_selective::surface_pairs ? 64 : 16;
+    pt.height = tile == rypath_selective::surface_pairs ? 48 : 8;
+    pt.capacity = tile != 1 ? 127 : 7;
+    pt.quantum = tile != 1 ? 4 : 1;
     const unsigned pixels = pt.width * pt.height;
     auto baseline = build_frame_session(scene, pt);
     require(baseline.session != nullptr, baseline.diagnostic);
@@ -470,6 +474,7 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
         c.selective_reuse = policy;
         c.enhanced_direct_split = direct;
         c.compact_direct_residual = direct_compact;
+        c.fresh_direct_collector = collector;
         if (direct)
             c.enhanced_suffix_cache = false;
         c.compact_selective = compact;
@@ -493,8 +498,23 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
             const auto info = frame->wait();
             if (oracle) {
                 auto paired_frame = submit(*oracle);
-                compare(actual, capture(*paired_frame, c, true),
-                        "compact/mixed shared-AS raw oracle");
+                if (collector) {
+                    auto ca =
+                        FrameSessionTestAccess::snapshot_enhanced(*candidate, info.area_serial);
+                    auto cb = FrameSessionTestAccess::snapshot_enhanced(
+                        *oracle, paired_frame->wait().area_serial);
+                    require(ca.status == GeometryStatus::success &&
+                                cb.status == GeometryStatus::success &&
+                                ca.history.size() == pixels && cb.history.size() == pixels &&
+                                std::memcmp(ca.history.data(), cb.history.data(),
+                                            pixels * sizeof(area_wire::History)) == 0,
+                            "compact collector preserves mixed collector history");
+                }
+                const auto paired_capture = capture(*paired_frame, c, true);
+                if (collector)
+                    require(actual.raw_xyz == paired_capture.raw_xyz,
+                            "compact and mixed collector raw output is exact");
+                compare(actual, paired_capture, "compact/mixed shared-AS raw oracle");
             }
             unsigned active = 0;
             for (unsigned pixel = 0; pixel < pixels; ++pixel) {
@@ -509,7 +529,7 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
                     if (!enabled) {
                         const double a = actual.raw_xyz[pixel][ch],
                                      b = reference.raw_xyz[pixel][ch];
-                        require(std::abs(a - b) <= 3e-6 + 3e-5 * std::abs(b),
+                        require(collector ? a == b : std::abs(a - b) <= 3e-6 + 3e-5 * std::abs(b),
                                 "inactive route equals paired PT path sum: pixel=" +
                                     std::to_string(pixel) + " channel=" + std::to_string(ch) +
                                     " actual=" + std::to_string(a) +
@@ -525,6 +545,25 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
                         (!compact || (info.selective_area_paths == active &&
                                       info.selective_pt_paths == pixels - active)),
                     "compact queue routes exactly one fresh path per pixel");
+            if (collector) {
+                const auto snapshot =
+                    FrameSessionTestAccess::snapshot_enhanced(*candidate, info.area_serial);
+                require(snapshot.status == GeometryStatus::success, snapshot.diagnostic);
+                for (unsigned pixel = 0; pixel < pixels; ++pixel) {
+                    const auto m = policy == rypath_selective::Mode::guide
+                                       ? rypath_selective::Mode::quarter
+                                       : policy;
+                    if (!rypath_selective::fixed(m, pixel % pt.width, pixel / pt.width, tile))
+                        require(snapshot.history[pixel].valid == 0,
+                                "Inactive collector history is invalid");
+                }
+                require(info.selective_pair_pixels <= active &&
+                            info.selective_pair_pixels % 2u == 0,
+                        "Selected reciprocal pairs remain closed and count both orientations");
+            }
+            if (tile == rypath_selective::surface_pairs)
+                require(info.selective_pair_pixels > 0,
+                        "geometry-selected pairs were actually used");
             require(info.selective_reuse == policy && info.selective_area_pixels == active,
                     "actual selective policy/density receipt");
             require(info.history_used == (frame_index != 0) &&
@@ -532,6 +571,35 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
                     "selective static history/cache");
             require(info.fresh_candidates == pixels && info.completed_samples == pixels,
                     "one fresh path and exactly one publication per pixel");
+        }
+        if (collector) {
+            auto full = c;
+            full.selective_reuse = rypath_selective::Mode::full;
+            full.compact_selective = false;
+            full.selective_tile_size = 1;
+            auto pair = FrameSessionTestAccess::build_shared_scene(scene, c, full);
+            require(pair.status == GeometryStatus::success, pair.diagnostic);
+            auto af = submit(*pair.sessions[0]), bf = submit(*pair.sessions[1]);
+            auto ai = af->wait(), bi = bf->wait();
+            require(ai.status == FrameStatus::complete && bi.status == FrameStatus::complete,
+                    ai.diagnostic + bi.diagnostic);
+            const auto ac =
+                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], ai.area_serial);
+            const auto bc =
+                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], bi.area_serial);
+            require(ac.status == GeometryStatus::success && bc.status == GeometryStatus::success,
+                    ac.diagnostic + bc.diagnostic);
+            for (unsigned pixel = 0; pixel < pixels; ++pixel) {
+                const auto m = policy == rypath_selective::Mode::guide
+                                   ? rypath_selective::Mode::quarter
+                                   : policy;
+                if (!rypath_selective::fixed(m, pixel % pt.width, pixel / pt.width, tile))
+                    continue;
+                // Cold zero-mutation bank3 is the fresh tuple, before spatial reuse.
+                require(std::memcmp(&ac.temporal[pixel], &bc.temporal[pixel],
+                                    sizeof(area_wire::Temporal)) == 0,
+                        "Selected collector fresh projection equals full collector");
+            }
         }
         if (compact) {
             auto canonical = c;
@@ -571,6 +639,18 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
         if (policy == rypath_selective::Mode::guide)
             require(mi.selective_area_pixels == 0 && mi.selective_pair_pixels == 0,
                     "guide mask transition to sky removes every reused pixel");
+        if (collector && policy != rypath_selective::Mode::guide) {
+            auto control = baseline.session->submit(
+                {.sample_index = sample_index, .epoch = 73, .camera = changed});
+            require(control.frame != nullptr, control.diagnostic);
+            require(control.frame->wait().status == FrameStatus::complete,
+                    "Moving PT control completes");
+            auto actual = moved.frame->capture(), expected = control.frame->capture();
+            for (unsigned pixel = 0; pixel < pixels; ++pixel)
+                if (!rypath_selective::fixed(policy, pixel % pt.width, pixel / pt.width, tile))
+                    require(actual.raw_xyz[pixel] == expected.raw_xyz[pixel],
+                            "Moving inactive collector equals complete independent PT exactly");
+        }
         moved.frame.reset();
         auto reset =
             candidate->submit({.sample_index = sample_index, .epoch = 74, .camera = changed});
@@ -578,6 +658,19 @@ void selective_reuse_cases(bool direct = false, bool direct_compact = false, boo
         auto ri = reset.frame->wait();
         require(ri.status == FrameStatus::complete && !ri.history_used,
                 "epoch resets selective history");
+        if (collector) {
+            auto control = baseline.session->submit(
+                {.sample_index = sample_index, .epoch = 74, .camera = changed});
+            require(control.frame != nullptr, control.diagnostic);
+            require(control.frame->wait().status == FrameStatus::complete,
+                    "Cut PT control completes");
+            const auto actual = reset.frame->capture(), expected = control.frame->capture();
+            for (unsigned pixel = 0; pixel < pixels; ++pixel)
+                if (policy == rypath_selective::Mode::guide ||
+                    !rypath_selective::fixed(policy, pixel % pt.width, pixel / pt.width, tile))
+                    require(actual.raw_xyz[pixel] == expected.raw_xyz[pixel],
+                            "Cut inactive collector equals complete independent PT exactly");
+        }
         std::cout << "selective policy " << rypath_selective::name(policy) << " passed"
                   << std::endl;
     }
@@ -936,12 +1029,25 @@ int main(int argc, char **argv) {
             large_pool_cases();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--surface-pairs") {
+            selective_reuse_cases(false, false, false, rypath_selective::surface_pairs);
+            selective_reuse_cases(true, false, true, rypath_selective::surface_pairs, true);
+            return 0;
+        }
         if (argc == 2 && (std::string_view(argv[1]) == "--selective-blocks" ||
                           std::string_view(argv[1]) == "--selective-blocks-direct" ||
                           std::string_view(argv[1]) == "--selective-blocks-direct-compact")) {
             const auto mode = std::string_view(argv[1]);
             selective_reuse_cases(mode != "--selective-blocks",
                                   mode == "--selective-blocks-direct-compact", true, 64);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--compact-selective-collector") {
+            selective_reuse_cases(true, false, true, 1, true);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--selective-collector") {
+            selective_reuse_cases(true, false, false, 1, true);
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--selective-compact") {

@@ -204,7 +204,7 @@ const char *usage =
     "  --area-mutation-policy auto|legacy|spectral-refresh --area-stencil "
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
     "  [--area-path-domain summed|contribution|enhanced] [--area-contribution-replay full|prefix]\n"
-    "  [--selective-layout interleaved|blocks64 (default: interleaved)]\n"
+    "  [--selective-layout interleaved|blocks64|surface-pairs (default: interleaved)]\n"
     "  [--selective-execution mixed|compact (default: mixed)]\n"
     "  [--selective-reuse full|eighth|quarter|half|guide (Area arm only)]\n"
     "  [--area-reuse full|fresh (fresh requires --mutation-arms 0)]\n"
@@ -277,9 +277,10 @@ Options parse(int argc, char **argv) {
             require(policy.has_value(), "Area history cap policy must be fixed or duplication");
             o.history_cap_policy = policy.value_or(FrameHistoryCapPolicy::fixed);
         } else if (key == "--selective-layout") {
-            if (value != "interleaved" && value != "blocks64")
-                throw std::runtime_error("selective layout must be interleaved or blocks64");
-            o.selective_tile_size = value == "blocks64" ? 64u : 1u;
+            if (!rypath_selective::parse_layout(value))
+                throw std::runtime_error(
+                    "selective layout must be interleaved, blocks64 or surface-pairs");
+            o.selective_tile_size = rypath_selective::parse_layout(value);
         } else if (key == "--selective-execution") {
             if (value != "mixed" && value != "compact")
                 throw std::runtime_error("selective execution must be mixed or compact");
@@ -423,11 +424,10 @@ Options parse(int argc, char **argv) {
     for (const auto &r : o.regions)
         require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
                 "Metric region outside image");
-    require(!o.fresh_direct_collector ||
-                (o.direct_split && !o.compact_direct_residual && !o.compact_pairs &&
-                 !o.temporal_reprojection && o.selective_reuse == rypath_selective::Mode::full),
-            "Fresh direct collector requires full coverage, direct split, canonical residual, pair "
-            "compaction and reprojection off");
+    require(!o.fresh_direct_collector || (o.direct_split && !o.compact_direct_residual &&
+                                          !o.compact_pairs && !o.temporal_reprojection),
+            "Fresh direct collector requires direct split, canonical residual, pair "
+            "compaction off, reprojection off");
     require(!o.compact_direct_residual || o.direct_split,
             "Compact direct continuation requires direct split");
     require(!o.direct_split ||

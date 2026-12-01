@@ -44,7 +44,7 @@ const char *usage() {
            "off)\n"
            "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
            "  --selective-execution mixed|compact  specialize fresh work queues\n"
-           "  --selective-layout interleaved|blocks64  fixed screen mask layout\n"
+           "  --selective-layout interleaved|blocks64|surface-pairs  fixed screen mask layout\n"
            "  --selective-reuse full|eighth|quarter|half|guide  select the Enhanced pixel domain\n"
            "  --area-direct-split off|on  reuse first-surface direct light with a fresh residual\n"
            "  --area-direct-continuation canonical|compact|collector  fresh residual execution\n"
@@ -220,9 +220,9 @@ std::string parse_options(int argc, char **argv, Options &o) {
             if (!matched)
                 return "selective reuse must be full, eighth, quarter, half, or guide";
         } else if (key == "--selective-layout") {
-            if (value != "interleaved" && value != "blocks64")
-                return "selective layout must be interleaved or blocks64";
-            o.selective_tile_size = value == "blocks64" ? 64u : 1u;
+            if (!rypath_selective::parse_layout(value))
+                return "selective layout must be interleaved, blocks64 or surface-pairs";
+            o.selective_tile_size = rypath_selective::parse_layout(value);
         } else if (key == "--selective-execution") {
             if (value != "mixed" && value != "compact")
                 return "selective execution must be mixed or compact";
@@ -352,10 +352,9 @@ std::string parse_options(int argc, char **argv, Options &o) {
         return "selective reuse requires Enhanced paired shared Area, a fixed cap and zero "
                "mutations";
     if (o.fresh_direct_collector &&
-        (!o.enhanced_direct_split || o.compact_direct_residual ||
-         o.selective_reuse != rypath_selective::Mode::full || o.enhanced_temporal_reprojection))
-        return "fresh direct collector requires full coverage, direct split, canonical residual "
-               "and reprojection off";
+        (!o.enhanced_direct_split || o.compact_direct_residual || o.enhanced_temporal_reprojection))
+        return "fresh direct collector requires direct split, canonical residual, "
+               "reprojection off";
     if (o.compact_direct_residual && !o.enhanced_direct_split)
         return "compact direct continuation requires direct split";
     if (o.enhanced_direct_split &&
