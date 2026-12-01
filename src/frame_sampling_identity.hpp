@@ -10,7 +10,7 @@ inline std::string
 sampling_source_identity(std::string physical, bool shared_coating, bool coherent_film,
                          const char *selective_reuse = "full", bool direct_split = false,
                          bool compact_direct_residual = false, unsigned selective_tile_size = 1,
-                         bool fresh_direct_collector = false) {
+                         bool fresh_direct_collector = false, bool delta_unit_discovery = false) {
     const auto bind = [&](const char *policy) {
         const auto binding = physical + policy;
         physical = digest_hex(sha256(
@@ -31,6 +31,8 @@ sampling_source_identity(std::string physical, bool shared_coating, bool coheren
                  .c_str());
     if (fresh_direct_collector)
         bind("|frame-direct-collector:ordinary-v1");
+    if (delta_unit_discovery)
+        bind("|frame-area-discovery:delta-unit-v2");
     return physical;
 }
 } // namespace rypath::frame_benchmark

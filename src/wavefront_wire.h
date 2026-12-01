@@ -6,7 +6,7 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 31,
+    contract = 34,
     default_capacity = 65536,
     // Experimental explicit --capacity opt-in; default allocation remains unchanged.
     maximum_capacity = 131072,
@@ -20,8 +20,10 @@ enum : Word {
     direct_continuation_constant = 36,
     selective_reuse_constant = 37,
     selective_pt_bundle_constant = 38,
+    enhanced_shade_role_constant = 39,
     direct_fresh_constant = 40,
-    selective_direct_fresh_constant = 44
+    selective_direct_fresh_constant = 44,
+    import_categories_constant = 46
 };
 enum Failure : Word {
     invalid_config = 1u,
@@ -59,7 +61,8 @@ enum Argument : Word {
     donors_id,
     direct_residual_id,
     selective_mask_id,
-    independent_xyz_id
+    independent_xyz_id,
+    primary_hits_id
 };
 struct Config {
     Word pixel_count, capacity, packet, model;
@@ -73,6 +76,9 @@ struct Config {
     Word selective_reuse = 0, selective_fresh = 0;
     Word compact_direct_residual = 0;
     Word fresh_direct_collector = 0;
+    Word mutation_reuse = 0;
+    Word primary_hit_enabled = 0, primary_hit_step = 0, primary_hit_policy = 0,
+         primary_hit_reset = 0;
 };
 #if defined(__METAL_VERSION__)
 using Counter = metal::atomic_uint;
@@ -87,6 +93,10 @@ struct Counters {
     Counter suffix_hits[3], suffix_misses;
     Counter work_count;
     Counter queued_slots_lo, queued_slots_hi;
+    Counter cached_completed;
+    Counter primary_hit_counts[4];
+    // Profile-only generic, owned endpoint, and interior nonnull import owners.
+    Counter import_categories[3];
 };
 struct DispatchArguments {
     Word x, y, z;
@@ -104,7 +114,7 @@ struct Contract {
     Word suffix_entry_bytes, donor_bytes;
     Word direct_fresh_state_bytes, direct_fresh_state_alignment;
 };
-static_assert(sizeof(Config) == 84 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
+static_assert(sizeof(Config) == 104 && sizeof(Counters) == 96 && sizeof(DispatchArguments) == 12 &&
                   sizeof(Contract) == 120,
               "Wavefront host/shader ABI");
 static_assert(contribution_evaluation_id == 18 && contribution_state_id == 19,
@@ -135,3 +145,6 @@ static_assert(__builtin_offsetof(rypath::wavefront_wire::Config, direct_split) =
                       76 &&
                   __builtin_offsetof(rypath::wavefront_wire::Config, fresh_direct_collector) == 80,
               "Wavefront v31 preserves combined direct and selective fields");
+
+static_assert(__builtin_offsetof(rypath::wavefront_wire::Counters, import_categories) == 84,
+              "Wavefront v34 appends profile-only import categories");

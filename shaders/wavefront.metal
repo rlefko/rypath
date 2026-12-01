@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Included after render.metal's scalar and packet definitions, never compiled separately.
+#include "../src/mutation_shared.h"
+#include "../src/spatial_import_shared.h"
 #include "../src/wavefront_wire.h"
 #include "contribution_sink.h"
 #include "direct_fresh_sink.h"
@@ -27,6 +29,13 @@ inline bool wavefront_selective() {
                                                                     : false;
 }
 constant bool rypath_wavefront_queued_slots [[function_constant(wf::queued_slots_constant)]];
+constant bool rypath_wavefront_import_categories
+    [[function_constant(wf::import_categories_constant)]];
+inline bool wavefront_import_categories() {
+    return is_function_constant_defined(rypath_wavefront_import_categories)
+               ? rypath_wavefront_import_categories
+               : false;
+}
 inline bool wavefront_queued_slots() {
     return is_function_constant_defined(rypath_wavefront_queued_slots)
                ? rypath_wavefront_queued_slots
@@ -83,6 +92,7 @@ struct WavefrontArguments {
     device wire::Point *direct_residual [[id(wf::direct_residual_id)]];
     device const uint *selective_mask [[id(wf::selective_mask_id)]];
     device wire::Point *independent_xyz [[id(wf::independent_xyz_id)]];
+    device rypath::primary_hit_wire::Entry *primary_hits [[id(wf::primary_hits_id)]];
 };
 inline void wavefront_fail(constant WavefrontArguments &a, uint failure) {
     atomic_fetch_or_explicit(&a.counters->failure, failure, memory_order_relaxed);
@@ -92,7 +102,12 @@ inline bool wavefront_failed(constant WavefrontArguments &a) {
 }
 inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
-    return c.fresh_direct_collector <= 1 &&
+    return c.primary_hit_enabled <= 1 && c.primary_hit_step <= 4 && c.primary_hit_policy <= 1 &&
+           c.primary_hit_reset <= 1 &&
+           (!(c.primary_hit_enabled || c.primary_hit_step) ||
+            (wavefront_enhanced() && c.packet_layout == 0 && c.packet_events == 1 &&
+             !c.mapped_evaluation)) &&
+           c.fresh_direct_collector <= 1 &&
            (!c.fresh_direct_collector ||
             (c.direct_split && !c.compact_direct_residual &&
              (!c.compact_enhanced_pairs || (c.selective_reuse && c.selective_fresh)))) &&
@@ -107,6 +122,7 @@ inline bool wavefront_config_valid(constant WavefrontArguments &a) {
            c.packet_layout == wavefront_packet_layout() &&
            c.packet_events == wavefront_packet_events() &&
            c.contribution_replay <= rypath::contribution_wire::prefix_replay &&
+           c.mutation_reuse <= 1 && (!c.mutation_reuse || c.compact_enhanced_pairs) &&
            c.compact_enhanced_pairs <= 1 && c.mapped_evaluation <= 1 && c.selective_reuse <= 4 &&
            c.selective_fresh <= 1 && (!c.selective_reuse || wavefront_selective()) &&
            (!c.mapped_evaluation || wavefront_enhanced()) &&
@@ -428,6 +444,15 @@ inline bool wavefront_work_pixel(constant WavefrontArguments &a, uint position,
     }
     return true;
 }
+inline uint wavefront_skipped(constant WavefrontArguments &a) {
+    const uint nulls = atomic_load_explicit(&a.counters->null_completed, memory_order_relaxed);
+    const uint cached = atomic_load_explicit(&a.counters->cached_completed, memory_order_relaxed);
+    if ((cached && !a.config->mutation_reuse) || ulong(nulls) + cached > a.config->pixel_count) {
+        wavefront_fail(a, wf::invalid_counters);
+        return 0;
+    }
+    return nulls + cached;
+}
 inline bool wavefront_work_counters(constant WavefrontArguments &a, uint next, uint completed,
                                     uint null_completed) {
     const uint work = atomic_load_explicit(&a.counters->work_count, memory_order_relaxed);
@@ -488,6 +513,25 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
                 return;
             }
         }
+        if (wavefront_import_categories() &&
+            request.requested_slot != rypath_enhanced_path::fresh_slot &&
+            request.requested_slot != rypath::contribution_wire::enhanced_null_slot) {
+            if (!rypath::enhanced_wire::valid(owned.source, a.config->pixel_count)) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
+            const auto record =
+                a.enhanced_records[ulong(owned.source.bank) * a.config->pixel_count +
+                                   owned.source.pixel];
+            const auto category = rypath_spatial_import::classify(record, request.requested_slot,
+                                                                  a.config->contribution_depth);
+            if (category >= rypath_spatial_import::category_count) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
+            atomic_fetch_add_explicit(&a.counters->import_categories[category], 1u,
+                                      memory_order_relaxed);
+        }
         wavefront_clear_owned_suffix(a, pixel, request, owned);
         if (request.requested_slot == rypath::contribution_wire::enhanced_null_slot)
             return; // Queued owner, completed by shade without reading ray/BSDF storage.
@@ -538,7 +582,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v31(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v34(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),
@@ -574,6 +618,9 @@ kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
                                    uint lane [[thread_position_in_grid]]) {
     if (lane < a.config->pixel_count)
         atomic_store_explicit(a.done + lane, 0u, memory_order_relaxed);
+    if (lane < a.config->pixel_count && a.config->primary_hit_enabled &&
+        a.config->primary_hit_reset)
+        a.primary_hits[lane].valid = 0;
     if (lane != 0)
         return;
     const bool valid = wavefront_config_valid(a);
@@ -586,6 +633,9 @@ kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
     atomic_store_explicit(&a.counters->next_pixel, count, memory_order_relaxed);
     atomic_store_explicit(&a.counters->completed, 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->null_completed, 0u, memory_order_relaxed);
+    atomic_store_explicit(&a.counters->cached_completed, 0u, memory_order_relaxed);
+    for (uint i = 0; i < 4; ++i)
+        atomic_store_explicit(a.counters->primary_hit_counts + i, 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->work_count, 0u, memory_order_relaxed);
     if (wavefront_queued_slots()) {
         atomic_store_explicit(&a.counters->queued_slots_lo, 0u, memory_order_relaxed);
@@ -594,6 +644,8 @@ kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
     for (uint k = 0; k < 3; ++k)
         atomic_store_explicit(&a.counters->suffix_hits[k], 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->suffix_misses, 0u, memory_order_relaxed);
+    for (uint k = 0; k < 3; ++k)
+        atomic_store_explicit(&a.counters->import_categories[k], 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->failure, valid ? 0u : wf::invalid_config,
                           memory_order_relaxed);
     atomic_store_explicit(&a.counters->rounds, 0u, memory_order_relaxed);
@@ -629,6 +681,23 @@ kernel void rypath_wavefront_admit_all_pixels(constant wire::Parameters &p [[buf
     const auto replay = a.replay_input[pixel];
     const auto request = a.contribution_evaluation[pixel];
     const auto owned = a.enhanced_evaluation[pixel];
+    if (a.config->mutation_reuse && request.ready == 1) {
+        auto pending = owned;
+        pending.ready = 0;
+        pending.target_h_fraction = 0;
+        pending.target_h_exponent = 0;
+        if (!rypath_replay::valid(replay) || owned.ready != 1 ||
+            request.selected_slot != request.requested_slot || as_type<uint>(request.normalizer) ||
+            !rypath_enhanced_path::unit_density(
+                {owned.target_h_fraction, owned.target_h_exponent}) ||
+            !rypath_enhanced_runtime::pending_owned(pending, a.config->pixel_count, pixel, false)) {
+            wavefront_fail(a, wf::invalid_sample);
+            return;
+        }
+        wavefront_publish(a, pixel, float3(0), true, true);
+        atomic_fetch_add_explicit(&a.counters->cached_completed, 1u, memory_order_relaxed);
+        return;
+    }
     const auto state = rypath_enhanced_runtime::begin(request, *a.config, pixel, owned);
     if (!rypath_replay::valid(replay) || state.failed) {
         wavefront_fail(a, wf::invalid_sample);
@@ -653,7 +722,7 @@ kernel void rypath_wavefront_finalize_admission(constant wire::Parameters &p [[b
     if (lane != 0 || !wavefront_parameters(a, p) || !a.config->compact_enhanced_pairs)
         return;
     const uint work = atomic_load_explicit(&a.counters->work_count, memory_order_relaxed);
-    const uint nulls = atomic_load_explicit(&a.counters->null_completed, memory_order_relaxed);
+    const uint nulls = wavefront_skipped(a);
     const uint completed = atomic_load_explicit(&a.counters->completed, memory_order_relaxed);
     if (work > a.config->pixel_count || nulls > a.config->pixel_count ||
         work != a.config->pixel_count - nulls || completed != nulls ||
@@ -679,7 +748,7 @@ kernel void rypath_wavefront_initialize(constant wire::Parameters &p [[buffer(0)
     uint count = min(a.config->capacity, a.config->pixel_count);
     if (a.config->compact_enhanced_pairs) {
         const uint work = atomic_load_explicit(&a.counters->work_count, memory_order_relaxed);
-        const uint nulls = atomic_load_explicit(&a.counters->null_completed, memory_order_relaxed);
+        const uint nulls = wavefront_skipped(a);
         const uint completed = atomic_load_explicit(&a.counters->completed, memory_order_relaxed);
         const uint next = atomic_load_explicit(&a.counters->next_pixel, memory_order_relaxed);
         count = atomic_load_explicit(&a.counters->current, memory_order_relaxed);
@@ -1033,8 +1102,7 @@ kernel void rypath_wavefront_prepare_refill(constant WavefrontArguments &a [[buf
     const uint current = atomic_load_explicit(&a.counters->current, memory_order_relaxed);
     const uint next = atomic_load_explicit(&a.counters->next_pixel, memory_order_relaxed);
     const uint completed = atomic_load_explicit(&a.counters->completed, memory_order_relaxed);
-    const uint null_completed =
-        atomic_load_explicit(&a.counters->null_completed, memory_order_relaxed);
+    const uint null_completed = wavefront_skipped(a);
     if (!wavefront_config_valid(a))
         wavefront_fail(a, wf::invalid_config);
     if (free > a.config->capacity || out > a.config->capacity || current > a.config->capacity ||
@@ -1101,7 +1169,7 @@ kernel void rypath_wavefront_refill(constant wire::Parameters &p [[buffer(0)]],
     }
     uint pixel = begin + lane;
     if (a.config->compact_enhanced_pairs) {
-        const uint nulls = atomic_load_explicit(&a.counters->null_completed, memory_order_relaxed);
+        const uint nulls = wavefront_skipped(a);
         const uint completed = atomic_load_explicit(&a.counters->completed, memory_order_relaxed);
         if (!wavefront_work_counters(a, next, completed, nulls) || begin < nulls) {
             wavefront_fail(a, wf::invalid_counters);
@@ -1121,8 +1189,7 @@ kernel void rypath_wavefront_advance(constant WavefrontArguments &a [[buffer(1)]
     uint count = atomic_load_explicit(&a.counters->out, memory_order_relaxed);
     const uint free = atomic_load_explicit(&a.counters->free, memory_order_relaxed);
     const uint completed = atomic_load_explicit(&a.counters->completed, memory_order_relaxed);
-    const uint null_completed =
-        atomic_load_explicit(&a.counters->null_completed, memory_order_relaxed);
+    const uint null_completed = wavefront_skipped(a);
     const uint next = atomic_load_explicit(&a.counters->next_pixel, memory_order_relaxed);
     if (count > a.config->capacity || free > a.config->capacity ||
         completed > a.config->pixel_count || next > a.config->pixel_count ||

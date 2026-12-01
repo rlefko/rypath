@@ -134,7 +134,8 @@ inline bool valid_area_evaluation_accounting(std::uint64_t pixels, bool history,
 inline bool valid_enhanced_area_evaluation_accounting(
     std::uint64_t pixels, bool history, std::uint32_t mutations, bool cache_used,
     std::uint64_t physical, std::uint64_t cached, std::uint64_t analytic_null,
-    std::uint64_t logical, std::uint32_t spatial_evaluations = 4, bool fresh_only = false) {
+    std::uint64_t logical, std::uint32_t spatial_evaluations = 4, bool fresh_only = false,
+    std::uint64_t mutation_cached = 0) {
     if (fresh_only)
         return !history && mutations == 0 && !cache_used && physical == pixels && cached == 0 &&
                analytic_null == 0 && logical == pixels;
@@ -142,9 +143,10 @@ inline bool valid_enhanced_area_evaluation_accounting(
         return false;
     const auto expected =
         logical_area_evaluations(pixels, history, mutations) - (4 - spatial_evaluations) * pixels;
-    const auto expected_cached = cache_used && history ? 2 * pixels : 0;
-    return (!cache_used || history) && logical == expected && cached == expected_cached &&
-           physical >= pixels && physical <= expected - expected_cached &&
+    const auto expected_cached = (cache_used && history ? 2 * pixels : 0) + mutation_cached;
+    return mutation_cached <= pixels * mutations && (!cache_used || history) &&
+           logical == expected && cached == expected_cached && physical >= pixels &&
+           physical <= expected - expected_cached &&
            analytic_null == expected - expected_cached - physical;
 }
 } // namespace rypath

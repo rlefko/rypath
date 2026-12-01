@@ -4,6 +4,7 @@
 #include "area_pair_atlas_shared.h"
 #include "area_stencil_shared.h"
 #include "frame_session.hpp"
+#include "primary_hit_wire.h"
 #include "stochastic_spatial_shared.h"
 #include <algorithm>
 #include <limits>
@@ -25,6 +26,10 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     };
     if (diagnostic)
         diagnostic->clear();
+    if (!validate_frame_area_discovery(c).empty() || f.area_discovery != c.area_discovery ||
+        f.area_discovery_capability_verified !=
+            (c.area_discovery == FrameAreaDiscovery::delta_unit))
+        return fail("Qualification discovery identity/capability mismatch");
     if (!validate_frame_coating_proposal(c).empty() ||
         f.coating_proposal_requested != c.coating_proposal ||
         f.coating_proposal != c.coating_proposal ||
@@ -60,7 +65,8 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
         return fail("Qualification selective routing/count mismatch");
     const bool suffix = enhanced && c.contribution_replay == FrameContributionReplay::prefix &&
                         c.enhanced_suffix_cache && c.area_reuse == FrameAreaReuse::full;
-    const bool compact = enhanced && wavefront && c.compact_enhanced_pairs;
+    const bool compact =
+        enhanced && wavefront && (c.compact_enhanced_pairs || c.exact_mutation_reuse);
     const bool motion =
         enhanced && wavefront &&
         (c.enhanced_temporal_reprojection ||
@@ -122,7 +128,8 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
                                       ? c.contribution_replay
                                       : FrameContributionReplay::full) ||
         f.canonical_transport_version != frame_area_canonical_version(c.area_path_domain) ||
-        f.fresh_discovery_version != frame_area_discovery_version(c.area_path_domain) ||
+        f.fresh_discovery_version !=
+            frame_area_discovery_version(c.area_path_domain, c.area_discovery) ||
         f.contribution_depth !=
             (frame_area_contribution_family(c.area_path_domain) ? scene_depth : 0u))
         return fail("Qualification path domain/replay/law/depth mismatch");
@@ -153,12 +160,24 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
                              ? rypath_stochastic_spatial::evaluations(
                                    {f.stochastic_forward_atlas, f.stochastic_canonical_atlas})
                              : 4u,
-                         c.area_reuse == FrameAreaReuse::fresh)
+                         c.area_reuse == FrameAreaReuse::fresh, f.mutation_cached_evaluations)
                    : f.analytic_null_evaluations == 0 &&
                          valid_area_evaluation_accounting(
                              n, f.history_used, mutations, f.temporal_evaluation_cache_used,
                              f.completed_evaluations, f.cached_evaluations, f.logical_evaluations);
-    if (!accounting || f.fresh_candidates != n || f.mutation_attempts != n * mutations ||
+    if ((c.primary_hit_reuse &&
+         (!enhanced || !wavefront ||
+          f.primary_hit_cache_bytes != 2 * n * sizeof(primary_hit_wire::Entry))) ||
+        f.primary_hit_counts[3] > f.completed_evaluations ||
+        f.primary_hit_counts[1] > f.completed_evaluations - f.primary_hit_counts[3] ||
+        f.primary_hit_counts[1] > f.primary_hit_counts[0] ||
+        f.primary_hit_counts[2] > f.primary_hit_counts[3] ||
+        f.primary_hit_counts[0] - f.primary_hit_counts[1] > f.primary_hit_counts[3] ||
+        (!c.primary_hit_reuse &&
+         (f.primary_hit_counts != std::array<std::uint64_t, 4>{} || f.primary_hit_cache_bytes)))
+        return fail("Qualification primary-hit reuse accounting mismatch");
+    if ((f.mutation_cached_evaluations && !c.exact_mutation_reuse) || !accounting ||
+        f.fresh_candidates != n || f.mutation_attempts != n * mutations ||
         f.mutation_accepts > f.mutation_attempts)
         return fail("Qualification evaluation/mutation accounting mismatch");
     std::uint64_t routes = 0;

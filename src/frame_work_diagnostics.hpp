@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -8,6 +9,13 @@
 namespace rypath {
 // One row per full-path evaluation pass, plus the final publication command.
 // Boundary queue observations are not per-dispatch occupancy or bounce counts.
+struct FrameImportWork {
+    bool available = false;
+    std::uint64_t structural_nulls = 0, cached_mutations = 0;
+    std::array<std::uint64_t, 3> categories{};  // generic, owned endpoint, interior
+    std::array<std::uint64_t, 3> suffix_hits{}; // actual 0/1/2-operation receipts
+    std::uint64_t suffix_misses = 0;
+};
 struct FrameWorkPass {
     std::string kind;
     std::uint32_t index = 0;
@@ -17,6 +25,7 @@ struct FrameWorkPass {
     std::uint32_t boundary_active_max = 0;
     double gpu_seconds = 0, inter_command_seconds = 0, encode_seconds = 0;
     bool gpu_time_valid = true;
+    FrameImportWork imports{};
 };
 struct FrameWorkDiagnostics {
     bool requested = false, complete = true;
@@ -91,5 +100,42 @@ inline void add_frame_work(FrameWorkDiagnostics &out, const char *kind, std::uin
         invalidate_frame_work(out, "invalid: path work timing overflow");
     if (!pass.gpu_time_valid)
         invalidate_frame_work(out, "unavailable: path work GPU timestamps");
+}
+// Publish once per complete leaf, after command-level progress has accumulated.
+inline bool set_frame_import_work(FrameWorkDiagnostics &out, const char *kind, std::uint32_t index,
+                                  const FrameImportWork &counts, std::uint64_t pixels, bool fresh) {
+    if (!out.requested || !counts.available)
+        return true;
+    auto found = std::find_if(out.passes.begin(), out.passes.end(), [&](const auto &pass) {
+        return pass.kind == kind && pass.index == index;
+    });
+    const auto bounded_sum = [pixels](const auto &values, std::uint64_t &sum) {
+        sum = 0;
+        for (auto value : values) {
+            if (value > pixels - sum)
+                return false;
+            sum += value;
+        }
+        return true;
+    };
+    std::uint64_t imports = 0, hits = 0;
+    const bool valid =
+        found != out.passes.end() && !found->imports.available &&
+        counts.structural_nulls <= pixels &&
+        counts.cached_mutations <= pixels - counts.structural_nulls &&
+        (!counts.cached_mutations || found->kind == "mutation") &&
+        bounded_sum(counts.categories, imports) && bounded_sum(counts.suffix_hits, hits) &&
+        counts.suffix_misses <= pixels - hits &&
+        hits + counts.suffix_misses <= counts.categories[2] &&
+        found->completed_evaluations ==
+            pixels - counts.structural_nulls - counts.cached_mutations &&
+        (fresh ? imports == 0
+               : imports == pixels - counts.structural_nulls - counts.cached_mutations);
+    if (!valid) {
+        invalidate_frame_work(out, "invalid: import category partition");
+        return false;
+    }
+    found->imports = counts;
+    return true;
 }
 } // namespace rypath

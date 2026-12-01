@@ -2,6 +2,7 @@
 #include "area_evaluation_context.hpp"
 #include "area_wire.h"
 #include "coherent_film_jitter.hpp"
+#include "frame_benchmark_contract.hpp"
 #include "frame_benchmark_motion.hpp"
 #include "frame_sampling_identity.hpp"
 #include "frame_session.hpp"
@@ -67,10 +68,14 @@ struct Options {
     fs::path scene, output, capture, preview, reconstructed_capture;
     bool demo = false, profile_stages = false;
     bool cache_temporal_evaluations = true;
+    bool exact_mutation_reuse = false;
+    bool primary_hit_reuse = false;
     bool enhanced_suffix_cache = true;
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
+    bool enhanced_shade_roles = false;
+    std::uint32_t shade_max_threads = 0;
     bool compact_enhanced_pairs = false;
     rypath::FrameAreaReuse area_reuse = rypath::FrameAreaReuse::full;
     rypath_selective::Mode selective_reuse = rypath_selective::Mode::full;
@@ -104,6 +109,7 @@ struct Options {
         rypath::SpectralTransportSelection::automatic;
     rypath::FrameEstimator estimator = rypath::FrameEstimator::independent;
     rypath::FrameAreaPathDomain area_path_domain = rypath::FrameAreaPathDomain::summed;
+    rypath::FrameAreaDiscovery area_discovery = rypath::FrameAreaDiscovery::canonical;
     rypath::FrameContributionReplay contribution_replay = rypath::FrameContributionReplay::full;
     rypath::FrameAreaOutput area_output = rypath::FrameAreaOutput::conditional_mean;
     float target_scale = 1.f;
@@ -185,6 +191,7 @@ const char *usage =
     "  [--area-history-cap N (Enhanced maximum temporal confidence, 1 through 20)]\n"
     "  [--area-history-cap-policy fixed|duplication (default: fixed; duplication implies "
     "initial-seed)]\n"
+    "  [--area-discovery canonical|delta-unit (experimental sampling law; default: canonical)]\n"
     "  [--area-path-domain summed|contribution|enhanced (Area only; default: summed)]\n"
     "  [--area-output selected|conditional-mean (Area only; default: conditional-mean)]\n"
     "  [--area-contribution-replay full|prefix (contribution only; default: full)]\n"
@@ -194,9 +201,12 @@ const char *usage =
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
     "  [--area-duplication off|initial-seed|initial-atom|current (diagnostic only; default: off)]\n"
     "  [--mutations 0|1|2|4 (default: 1)]\n"
+    "  [--primary-hit-reuse on|off (opaque vacuum wavelength mutations)]\n"
+    "  [--exact-mutation-reuse on|off (generic pinhole lens; enables compact admission)]\n"
     "  [--area-temporal-cache on|off (exact memoization; default: on)]\n"
     "  [--area-direct-continuation canonical|compact|collector (experimental; default: "
     "canonical)]\n"
+    "  [--enhanced-shade-roles on|off] [--shade-max-threads 0..1024 (experimental)]\n"
     "  [--area-direct-split on|off (experimental N0/E1 reuse plus fresh residual)]\n"
     "  [--area-suffix-cache on|off (Enhanced sequential suffix replay; default: on)]\n"
     "  [--selective-layout interleaved|blocks64|surface-pairs (default: interleaved)]\n"
@@ -377,6 +387,11 @@ std::string parse(int argc, char **argv, Options &o) {
                 o.area_path_domain = rypath::FrameAreaPathDomain::enhanced;
             else
                 return "area path domain must be summed, contribution, or enhanced";
+        } else if (key == "--area-discovery") {
+            const auto policy = rypath::parse_frame_area_discovery(value);
+            if (!policy)
+                return "area discovery must be canonical or delta-unit";
+            o.area_discovery = *policy;
         } else if (key == "--area-contribution-replay") {
             if (value == "full")
                 o.contribution_replay = rypath::FrameContributionReplay::full;
@@ -391,6 +406,14 @@ std::string parse(int argc, char **argv, Options &o) {
                 o.area_output = rypath::FrameAreaOutput::conditional_mean;
             else
                 return "area output must be selected or conditional-mean";
+        } else if (key == "--primary-hit-reuse") {
+            if (value != "on" && value != "off")
+                return "primary hit reuse must be on or off";
+            o.primary_hit_reuse = value == "on";
+        } else if (key == "--exact-mutation-reuse") {
+            if (value != "on" && value != "off")
+                return "exact mutation reuse must be on or off";
+            o.exact_mutation_reuse = value == "on";
         } else if (key == "--area-temporal-cache") {
             if (value != "on" && value != "off")
                 return "area temporal cache must be on or off";
@@ -399,6 +422,13 @@ std::string parse(int argc, char **argv, Options &o) {
             if (value != "on" && value != "off")
                 return "area suffix cache must be on or off";
             o.enhanced_suffix_cache = value == "on";
+        } else if (key == "--enhanced-shade-roles") {
+            if (value != "on" && value != "off")
+                return "enhanced shade roles must be on or off";
+            o.enhanced_shade_roles = value == "on";
+        } else if (key == "--shade-max-threads") {
+            if (!integer(value, o.shade_max_threads) || o.shade_max_threads > 1024)
+                return "shade max threads must be 0 through 1024";
         } else if (key == "--area-direct-continuation") {
             if (value != "canonical" && value != "compact" && value != "collector")
                 return "area direct continuation must be canonical, compact or collector";
@@ -601,6 +631,38 @@ std::string parse(int argc, char **argv, Options &o) {
             o.spectral_transport == rypath::SpectralTransportSelection::packet)
             return "contribution path domain requires a PBRT scene with effective hero transport";
     }
+    if (o.primary_hit_reuse &&
+        (o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.area_reuse != rypath::FrameAreaReuse::full || o.enhanced_direct_split ||
+         o.enhanced_temporal_reprojection || o.selective_reuse != rypath_selective::Mode::full ||
+         o.intersection_profile != rypath::IntersectionProfile::native))
+        return "primary hit reuse requires opaque vacuum native packed Enhanced Area";
+    if (o.exact_mutation_reuse &&
+        (o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.area_reuse != rypath::FrameAreaReuse::full || o.enhanced_direct_split ||
+         o.selective_reuse != rypath_selective::Mode::full))
+        return "exact mutation reuse requires full Enhanced Area replay";
+    if ((o.enhanced_shade_roles || o.shade_max_threads) &&
+        (o.execution != rypath::FrameExecution::wavefront ||
+         o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.packet_layout != rypath::FramePacketLayout::packed || o.packet_events != 1 ||
+         o.selective_reuse != rypath_selective::Mode::full || o.fresh_direct_collector ||
+         o.compact_direct_residual))
+        return "shade role/thread specialization requires packed one-event full-domain Enhanced "
+               "wavefront Area without compact direct continuation";
+    if (o.shade_max_threads && o.shade_max_threads < o.group_width)
+        return "shade max threads must cover group width";
+    if (o.area_discovery != rypath::FrameAreaDiscovery::canonical &&
+        (o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.execution != rypath::FrameExecution::wavefront ||
+         o.packet_layout != rypath::FramePacketLayout::packed || o.packet_events != 1 ||
+         o.enhanced_direct_split || o.selective_reuse != rypath_selective::Mode::full))
+        return "delta-unit discovery requires full-domain packed one-event Enhanced Area without "
+               "direct split";
     if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs))
         return "fresh direct collector requires direct split, "
                "uncompressed pairs";
@@ -958,11 +1020,14 @@ struct Observation : rypath::FrameStatisticsSample {
     bool coherent_film_jitter = false;
     std::uint64_t sample_index = 0, completed_samples = 0, camera_upload_bytes = 0,
                   command_count = 0, area_serial = 0, history_generation = 0,
-                  completed_evaluations = 0, cached_evaluations = 0, analytic_null_evaluations = 0,
+                  completed_evaluations = 0, cached_evaluations = 0,
+                  mutation_cached_evaluations = 0, analytic_null_evaluations = 0,
                   logical_evaluations = 0, fresh_candidates = 0, mutation_attempts = 0,
                   mutation_accepts = 0;
     std::uint32_t temporal_candidates = 0, spatial_candidates = 0;
     std::uint32_t canonical_transport_version = 0, fresh_discovery_version = 0;
+    rypath::FrameAreaDiscovery area_discovery = rypath::FrameAreaDiscovery::canonical;
+    bool area_discovery_capability_verified = false;
     bool diffuse_events = false;
     rypath::FrameCoatingProposal coating_proposal = rypath::FrameCoatingProposal::hero_only;
     std::uint32_t coating_proposal_contract = 0;
@@ -993,6 +1058,8 @@ struct Observation : rypath::FrameStatisticsSample {
     std::uint64_t compacted_null_evaluations = 0;
     std::array<std::uint64_t, 3> enhanced_suffix_hits{};
     std::uint64_t enhanced_suffix_misses = 0;
+    std::array<std::uint64_t, 4> primary_hit_counts{};
+    std::uint64_t primary_hit_cache_bytes = 0;
     rypath::FrameMutationPolicy mutation_policy = rypath::FrameMutationPolicy::legacy;
     rypath::FrameAreaStencil area_stencil = rypath::FrameAreaStencil::adjacent;
     rypath::FrameAreaAtlasInfo paired_atlas{};
@@ -1027,7 +1094,15 @@ void write_path_work(std::ostream &out, const rypath::FrameWorkDiagnostics &d) {
             out << "null";
         out << ",\"completed_evaluations\":" << p.completed_evaluations
             << ",\"boundary_active_sum\":" << p.boundary_active_sum
-            << ",\"boundary_active_max\":" << p.boundary_active_max
+            << ",\"imports\":{\"available\":" << (p.imports.available ? "true" : "false")
+            << ",\"structural_nulls\":" << p.imports.structural_nulls
+            << ",\"cached_mutations\":" << p.imports.cached_mutations
+            << ",\"generic_replay\":" << p.imports.categories[0]
+            << ",\"owned_endpoint\":" << p.imports.categories[1]
+            << ",\"interior\":" << p.imports.categories[2] << ",\"suffix_hits\":["
+            << p.imports.suffix_hits[0] << ',' << p.imports.suffix_hits[1] << ','
+            << p.imports.suffix_hits[2] << ']' << ",\"suffix_misses\":" << p.imports.suffix_misses
+            << '}' << ",\"boundary_active_max\":" << p.boundary_active_max
             << ",\"encode_seconds\":" << p.encode_seconds << ",\"gpu_seconds\":";
         if (p.gpu_time_valid)
             out << p.gpu_seconds;
@@ -1280,6 +1355,8 @@ struct Report {
             << ",\"requested_area_stencil\":"
             << quote(rypath::frame_area_stencil_name(options.area_stencil))
             << ",\"estimator\":" << quote(estimator_name(options.estimator))
+            << ",\"enhanced_shade_roles\":" << (options.enhanced_shade_roles ? "true" : "false")
+            << ",\"shade_max_threads\":" << options.shade_max_threads
             << ",\"requested_area_direct_continuation\":"
             << quote(rypath::frame_direct_continuation_name(options.compact_direct_residual,
                                                             options.fresh_direct_collector))
@@ -1314,8 +1391,11 @@ struct Report {
                     : "null")
             << ",\"canonical_transport_version\":"
             << rypath::frame_area_canonical_version(options.area_path_domain)
+            << ",\"area_discovery\":"
+            << quote(rypath::frame_area_discovery_name(options.area_discovery))
             << ",\"fresh_discovery_version\":"
-            << rypath::frame_area_discovery_version(options.area_path_domain)
+            << rypath::frame_area_discovery_version(options.area_path_domain,
+                                                    options.area_discovery)
             << ",\"contribution_depth\":"
             << (area_path_domain_effective &&
                         rypath::frame_area_contribution_family(options.area_path_domain)
@@ -1384,6 +1464,8 @@ struct Report {
             << ",\"area_temporal_reuse\":"
             << temporal_cap_value(options.history_cap_policy, options.estimator, options.area_reuse,
                                   options.enhanced_history_cap)
+            << ",\"primary_hit_reuse\":" << (options.primary_hit_reuse ? "true" : "false")
+            << ",\"exact_mutation_reuse\":" << (options.exact_mutation_reuse ? "true" : "false")
             << ",\"mutation_steps\":" << options.mutation_steps << ",\"effective_mutation_steps\":"
             << (options.estimator == rypath::FrameEstimator::area_replay ? options.mutation_steps
                                                                          : 0)
@@ -1416,19 +1498,11 @@ struct Report {
                     : "null")
             << ",\"requested_area_pair_compaction\":"
             << (options.compact_enhanced_pairs ? "true" : "false") << ",\"area_pair_compaction\":"
-            << (options.execution == rypath::FrameExecution::wavefront &&
-                        options.estimator == rypath::FrameEstimator::area_replay &&
-                        options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                        options.compact_enhanced_pairs
-                    ? "true"
-                    : "false")
+            << (rypath::frame_benchmark::expected_pair_compaction(options) ? "true" : "false")
             << ",\"effective_area_pair_compaction\":"
             << (area_path_domain_effective
-                    ? (options.execution == rypath::FrameExecution::wavefront &&
-                               options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                               options.compact_enhanced_pairs
-                           ? "true"
-                           : "false")
+                    ? (rypath::frame_benchmark::expected_pair_compaction(options) ? "true"
+                                                                                  : "false")
                     : "null")
             << ",\"requested_area_temporal_reprojection\":"
             << quote(options.enhanced_temporal_reprojection ? "dual" : "off")
@@ -1623,6 +1697,10 @@ struct Report {
                         ? quote(rypath::frame_contribution_replay_name(f.contribution_replay))
                         : "null")
                 << ",\"canonical_transport_version\":" << f.canonical_transport_version
+                << ",\"area_discovery\":"
+                << quote(rypath::frame_area_discovery_name(f.area_discovery))
+                << ",\"area_discovery_capability_verified\":"
+                << (f.area_discovery_capability_verified ? "true" : "false")
                 << ",\"fresh_discovery_version\":" << f.fresh_discovery_version
                 << ",\"history_used\":" << (f.history_used ? "true" : "false")
                 << ",\"enhanced_temporal_reprojection_requested\":"
@@ -1700,6 +1778,12 @@ struct Report {
                 << (f.temporal_evaluation_cache_used ? "true" : "false")
                 << ",\"completed_evaluations\":" << f.completed_evaluations
                 << ",\"analytic_null_evaluations\":" << f.analytic_null_evaluations
+                << ",\"primary_hit_eligible\":" << f.primary_hit_counts[0]
+                << ",\"primary_hit_reused_queries\":" << f.primary_hit_counts[1]
+                << ",\"primary_hit_captures\":" << f.primary_hit_counts[2]
+                << ",\"primary_hit_physical_queries\":" << f.primary_hit_counts[3]
+                << ",\"primary_hit_cache_bytes\":" << f.primary_hit_cache_bytes
+                << ",\"mutation_cached_evaluations\":" << f.mutation_cached_evaluations
                 << ",\"cached_evaluations\":" << f.cached_evaluations
                 << ",\"logical_evaluations\":" << f.logical_evaluations
                 << ",\"fresh_candidates\":" << f.fresh_candidates << ",\"gpu_stages\":";
@@ -1854,6 +1938,14 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.frame.analytic_null_evaluations",
          std::to_string(info.source.analytic_null_evaluations)},
         {"rypath.frame.cached_evaluations", std::to_string(info.source.cached_evaluations)},
+        {"rypath.frame.mutation_cached_evaluations",
+         std::to_string(info.source.mutation_cached_evaluations)},
+        {"rypath.frame.primary_hit_reused_queries",
+         std::to_string(info.source.primary_hit_counts[1])},
+        {"rypath.frame.primary_hit_eligible", std::to_string(info.source.primary_hit_counts[0])},
+        {"rypath.frame.primary_hit_captures", std::to_string(info.source.primary_hit_counts[2])},
+        {"rypath.frame.primary_hit_cache_bytes",
+         std::to_string(info.source.primary_hit_cache_bytes)},
         {"rypath.frame.logical_evaluations", std::to_string(info.source.logical_evaluations)},
         {"rypath.frame.sample", std::to_string(info.source.sample_index)},
         {"rypath.frame.film_sampling",
@@ -1879,8 +1971,10 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
              : "not-applicable"},
         {"rypath.area.canonical_transport_version",
          std::to_string(rypath::frame_area_canonical_version(options.area_path_domain))},
+        {"rypath.area.discovery", rypath::frame_area_discovery_name(options.area_discovery)},
         {"rypath.area.fresh_discovery_version",
-         std::to_string(rypath::frame_area_discovery_version(options.area_path_domain))},
+         std::to_string(rypath::frame_area_discovery_version(options.area_path_domain,
+                                                             options.area_discovery))},
         {"rypath.area.contribution_replay",
          rypath::frame_area_contribution_family(options.area_path_domain)
              ? rypath::frame_contribution_replay_name(info.source.contribution_replay)
@@ -1922,6 +2016,8 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.area.temporal_reuse",
          temporal_cap_value(options.history_cap_policy, options.estimator, options.area_reuse,
                             options.enhanced_history_cap, false)},
+        {"rypath.area.primary_hit_reuse", options.primary_hit_reuse ? "true" : "false"},
+        {"rypath.area.exact_mutation_reuse", options.exact_mutation_reuse ? "true" : "false"},
         {"rypath.area.mutations",
          std::to_string(options.estimator == rypath::FrameEstimator::area_replay
                             ? options.mutation_steps
@@ -2145,15 +2241,20 @@ int run(const Options &options) {
         config.estimator = options.estimator;
         config.coherent_film_jitter = options.coherent_film_jitter;
         config.area_path_domain = options.area_path_domain;
+        config.area_discovery = options.area_discovery;
         config.contribution_replay = options.contribution_replay;
         config.area_output = options.area_output;
         config.cache_temporal_evaluations = options.cache_temporal_evaluations;
+        config.exact_mutation_reuse = options.exact_mutation_reuse;
+        config.primary_hit_reuse = options.primary_hit_reuse;
         config.enhanced_history_cap = options.enhanced_history_cap;
         config.history_cap_policy = options.history_cap_policy;
         config.enhanced_suffix_cache = options.enhanced_suffix_cache;
         config.enhanced_direct_split = options.enhanced_direct_split;
         config.compact_direct_residual = options.compact_direct_residual;
         config.fresh_direct_collector = options.fresh_direct_collector;
+        config.enhanced_shade_roles = options.enhanced_shade_roles;
+        config.shade_max_threads = options.shade_max_threads;
         config.compact_enhanced_pairs = options.compact_enhanced_pairs;
         config.spatial_mode = options.spatial_mode;
         config.area_reuse = options.area_reuse;
@@ -2251,7 +2352,8 @@ int run(const Options &options) {
                                                    {info.stochastic_forward_atlas,
                                                     info.stochastic_canonical_atlas})
                                              : 4u,
-                                         options.area_reuse == rypath::FrameAreaReuse::fresh)
+                                         options.area_reuse == rypath::FrameAreaReuse::fresh,
+                                         info.mutation_cached_evaluations)
                                    : info.analytic_null_evaluations == 0 &&
                                          rypath::valid_area_evaluation_accounting(
                                              pixels, info.history_used, options.mutation_steps,
@@ -2321,6 +2423,9 @@ int run(const Options &options) {
                                    info.stochastic_canonical_atlas == spatial_selection.canonical
                              : info.stochastic_forward_atlas == 0 &&
                                    info.stochastic_canonical_atlas == 0);
+                    const bool pair_compaction_matches =
+                        info.enhanced_pair_compaction ==
+                        rypath::frame_benchmark::expected_pair_compaction(options);
                     observation.complete =
                         spatial_selection_valid && info.status == rypath::FrameStatus::complete &&
                         info.enhanced_suffix_cache ==
@@ -2346,11 +2451,7 @@ int run(const Options &options) {
                                                                     options.area_reuse,
                                                                     options.enhanced_history_cap)
                                  : 0u) &&
-                        info.enhanced_pair_compaction ==
-                            (options.execution == rypath::FrameExecution::wavefront &&
-                             options.estimator == rypath::FrameEstimator::area_replay &&
-                             options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                             options.compact_enhanced_pairs) &&
+                        pair_compaction_matches &&
                         info.compacted_null_evaluations <= info.analytic_null_evaluations &&
                         (info.enhanced_pair_compaction || info.compacted_null_evaluations == 0) &&
                         info.completed_samples == pixels && evaluation_counts &&
@@ -2369,8 +2470,12 @@ int run(const Options &options) {
                                  : 0u) &&
                         info.canonical_transport_version ==
                             rypath::frame_area_canonical_version(options.area_path_domain) &&
+                        info.area_discovery == options.area_discovery &&
+                        info.area_discovery_capability_verified ==
+                            (options.area_discovery == rypath::FrameAreaDiscovery::delta_unit) &&
                         info.fresh_discovery_version ==
-                            rypath::frame_area_discovery_version(options.area_path_domain) &&
+                            rypath::frame_area_discovery_version(options.area_path_domain,
+                                                                 options.area_discovery) &&
                         info.contribution_replay == options.contribution_replay &&
                         info.contribution_depth ==
                             (rypath::frame_area_contribution_family(options.area_path_domain)
@@ -2430,7 +2535,8 @@ int run(const Options &options) {
                         info.coating_proposal == rypath::FrameCoatingProposal::shared_diffuse,
                         info.coherent_film_jitter, rypath_selective::name(info.selective_reuse),
                         info.enhanced_direct_split, info.compact_direct_residual,
-                        info.selective_tile_size, info.fresh_direct_collector);
+                        info.selective_tile_size, info.fresh_direct_collector,
+                        info.area_discovery == rypath::FrameAreaDiscovery::delta_unit);
                     observation.leaf_texture_graphs = info.leaf_texture_graphs;
                     if (report.effective_texture_graphs &&
                         *report.effective_texture_graphs != info.leaf_texture_graphs)
@@ -2446,6 +2552,9 @@ int run(const Options &options) {
                     observation.contribution_replay = info.contribution_replay;
                     observation.canonical_transport_version = info.canonical_transport_version;
                     observation.fresh_discovery_version = info.fresh_discovery_version;
+                    observation.area_discovery = info.area_discovery;
+                    observation.area_discovery_capability_verified =
+                        info.area_discovery_capability_verified;
                     observation.history_used = info.history_used;
                     observation.enhanced_suffix_cache = info.enhanced_suffix_cache;
                     observation.enhanced_direct_split = info.enhanced_direct_split;
@@ -2487,6 +2596,9 @@ int run(const Options &options) {
                     observation.coherent_film_jitter = info.coherent_film_jitter;
                     observation.completed_evaluations = info.completed_evaluations;
                     observation.cached_evaluations = info.cached_evaluations;
+                    observation.mutation_cached_evaluations = info.mutation_cached_evaluations;
+                    observation.primary_hit_counts = info.primary_hit_counts;
+                    observation.primary_hit_cache_bytes = info.primary_hit_cache_bytes;
                     observation.analytic_null_evaluations = info.analytic_null_evaluations;
                     observation.logical_evaluations = info.logical_evaluations;
                     observation.temporal_evaluation_cache_used =
@@ -2495,6 +2607,9 @@ int run(const Options &options) {
                     observation.mutation_accepts = info.mutation_accepts;
                     observation.fresh_candidates = info.fresh_candidates;
                     observation.diagnostic = info.diagnostic;
+                    if (observation.diagnostic.empty() && !pair_compaction_matches)
+                        observation.diagnostic =
+                            "Frame pair compaction differs from effective benchmark request";
                     if (info.gpu_time_valid && std::isfinite(info.gpu_seconds) &&
                         info.gpu_seconds >= 0)
                         observation.gpu_seconds = info.gpu_seconds;
@@ -2642,9 +2757,11 @@ int run(const Options &options) {
                     {"rypath.area.canonical_transport_version",
                      std::to_string(
                          rypath::frame_area_canonical_version(options.area_path_domain))},
+                    {"rypath.area.discovery",
+                     rypath::frame_area_discovery_name(options.area_discovery)},
                     {"rypath.area.fresh_discovery_version",
-                     std::to_string(
-                         rypath::frame_area_discovery_version(options.area_path_domain))},
+                     std::to_string(rypath::frame_area_discovery_version(options.area_path_domain,
+                                                                         options.area_discovery))},
                     {"rypath.area.contribution_replay",
                      rypath::frame_area_contribution_family(options.area_path_domain)
                          ? rypath::frame_contribution_replay_name(frame_info.contribution_replay)
@@ -2746,6 +2863,17 @@ int run(const Options &options) {
                     {"rypath.area.history_used", frame_info.history_used ? "true" : "false"},
                     {"rypath.area.temporal_cache_requested",
                      options.cache_temporal_evaluations ? "true" : "false"},
+                    {"rypath.area.primary_hit_reuse", options.primary_hit_reuse ? "true" : "false"},
+                    {"rypath.area.exact_mutation_reuse",
+                     options.exact_mutation_reuse ? "true" : "false"},
+                    {"rypath.frame.primary_hit_reused_queries",
+                     std::to_string(frame_info.primary_hit_counts[1])},
+                    {"rypath.frame.primary_hit_eligible",
+                     std::to_string(frame_info.primary_hit_counts[0])},
+                    {"rypath.frame.primary_hit_captures",
+                     std::to_string(frame_info.primary_hit_counts[2])},
+                    {"rypath.frame.primary_hit_cache_bytes",
+                     std::to_string(frame_info.primary_hit_cache_bytes)},
                     {"rypath.area.temporal_cache_enabled",
                      options.cache_temporal_evaluations ? "true" : "false"},
                     {"rypath.area.temporal_cache_used",
@@ -2794,10 +2922,16 @@ int run(const Options &options) {
                      std::to_string(frame_info.analytic_null_evaluations)},
                     {"rypath.frame.canonical_transport_version",
                      std::to_string(frame_info.canonical_transport_version)},
+                    {"rypath.frame.area_discovery",
+                     rypath::frame_area_discovery_name(frame_info.area_discovery)},
+                    {"rypath.frame.area_discovery_capability_verified",
+                     frame_info.area_discovery_capability_verified ? "true" : "false"},
                     {"rypath.frame.fresh_discovery_version",
                      std::to_string(frame_info.fresh_discovery_version)},
                     {"rypath.frame.cached_evaluations",
                      std::to_string(frame_info.cached_evaluations)},
+                    {"rypath.frame.mutation_cached_evaluations",
+                     std::to_string(frame_info.mutation_cached_evaluations)},
                     {"rypath.frame.logical_evaluations",
                      std::to_string(frame_info.logical_evaluations)},
                     {"rypath.frame.fresh_candidates", std::to_string(frame_info.fresh_candidates)},

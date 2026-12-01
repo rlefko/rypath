@@ -56,8 +56,9 @@ struct Observer {
     void set_atom(const thread ew::Record &v, ep::reuse::Scaled h, ep::reuse::Scaled g) thread {
         inner.set_atom(v, h, g);
     }
-    bool continue_discovery(float4 b, const thread HeroTrack &t, uint d) thread {
-        return inner.continue_discovery(b, t, d);
+    bool continue_discovery(float4 b, const thread HeroTrack &t, uint d,
+                            bool connectible = true) thread {
+        return inner.continue_discovery(b, t, d, connectible);
     }
     bool activate_hybrid(const thread ew::Record &v, ep::reuse::Scaled h,
                          ep::reuse::Scaled g) thread {

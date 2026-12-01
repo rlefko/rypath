@@ -17,7 +17,7 @@ namespace {
 using namespace rypath;
 namespace w = render_wire;
 namespace wf = wavefront_wire;
-static_assert(wf::contract == 31 && sizeof(wf::Config) == 84 && sizeof(wf::Contract) == 120);
+static_assert(wf::contract == 34 && sizeof(wf::Config) == 104 && sizeof(wf::Contract) == 120);
 static_assert(contribution_wire::enhanced_canonical_law == 4 && enhanced_wire::record_version == 2);
 constexpr unsigned variants = 16, guard = 256, instances_count = 136;
 void need(bool ok, const std::string &why) {
@@ -862,6 +862,50 @@ int run(const std::filesystem::path &path) {
     std::cout << "12 actual suffix capture controls passed: fresh/MH writes, immutable bank2 and "
                  "history imports, zero-context sentinel, malformed pending receipts, append and "
                  "overflow preservation; no transport/readout\n";
+    for (bool delta : {false, true}) {
+        auto constants = [[MTLFunctionConstantValues alloc] init];
+        [constants setConstantValue:&delta type:MTLDataTypeBool atIndex:48];
+        auto material = metal::load_pipeline(device, library, @"rypath_enhanced_material_discovery",
+                                             error, nil, constants);
+        need(material != nil, error);
+        // Restore pending owner receipts consumed by the earlier witness.
+        for (unsigned i = 0; i < discovery_count; ++i) {
+            const auto source = i == 4 ? ew::Reference{ew::history_bank_0, i} : ew::absent();
+            const auto destination = i == 4 ? source : ew::Reference{ew::fresh_bank, i};
+            owned_evaluations[i] = {source, destination, 0.f, 0, 0, 0, 0, 0};
+        }
+        command = [queue commandBuffer];
+        encoder = [command computeCommandEncoder];
+        need(command && encoder, "Material discovery encoder");
+        [encoder setComputePipelineState:material];
+        for (unsigned i = 0; i < d.size(); ++i)
+            [encoder setBuffer:d[i] offset:i >= 3 ? guard : 0 atIndex:i];
+        [encoder dispatchThreads:MTLSizeMake(discovery_count, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+        [encoder endEncoding];
+        error = metal::complete(command, "Material-conditioned actual sink discovery");
+        need(error.empty(), error);
+        constexpr bool connectible[] = {true, false, true, false, false, true};
+        for (unsigned i = 0; i < discovery_count; ++i) {
+            const auto *v = discovered + i * discovery_words;
+            const bool imported = i == 4, unit = delta && !connectible[i];
+            const unsigned t1 = unit ? 1u << 24 : 1u << 23;
+            const unsigned t2 = unit ? 1u << 24 : 1u << 22;
+            const bool first = imported || (v[8] >> 8) < t1;
+            const unsigned second = first ? unsigned(imported || (v[9] >> 8) < t2) : 2u;
+            const unsigned gates = imported ? 0u : first ? 2u : 1u;
+            const float probability = imported || unit ? 1.f : first ? .125f : .5f;
+            need(v[0] == 0 && v[1] == unsigned(connectible[i]) && v[2] == unsigned(first) &&
+                     v[3] == second && v[4] == gates && v[5] == bits(probability) &&
+                     v[6] == bits(probability) && v[7] == unsigned(!first || !second) &&
+                     v[10] == 0 && v[11] == 1,
+                 "Material discovery classification, represented probability, gate count and "
+                 "import law");
+            std::cout << "material_discovery delta=" << delta << " fixture=" << i
+                      << " connectible=" << connectible[i] << " probability=" << probability
+                      << " gates=" << gates << " survived=" << first << ',' << second << '\n';
+        }
+    }
     return 0;
 }
 } // namespace

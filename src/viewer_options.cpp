@@ -26,6 +26,9 @@ const char *usage() {
            "  --capacity N  active path pool, 1 through 131072 (default: 65536)\n"
            "  --output-width W --output-height H  MetalFX output size (default: internal)\n"
            "  --frame-scheduling timer|completion  wake on GPU stage completion (default: timer)\n"
+           "  --enhanced-shade-roles on|off  compiled fresh/imported shade roles (default: off)\n"
+           "  --exact-mutation-reuse on|off  exact mutation evaluation reuse (default: off)\n"
+           "  --primary-hit-reuse on|off  opaque vacuum primary hit reuse (default: off)\n"
            "  --measurement-json PATH --warmup N  finite-run presentation report, fresh path\n"
            "  --workload static|motion|translation|rotation  deterministic per-frame camera\n"
            "  --motion-period N  repeat a translation or yaw excursion every N measured frames\n"
@@ -40,6 +43,8 @@ const char *usage() {
            "auto|adjacent|reciprocal16|paired-gaussian16\n"
            "  --area-path-domain summed|contribution|enhanced --area-contribution-replay "
            "full|prefix\n"
+           "  --area-discovery canonical|delta-unit  fresh Enhanced path survival (default: "
+           "canonical)\n"
            "  --area-temporal-reprojection off|dual  Enhanced motion donor selection (default: "
            "off)\n"
            "  --area-spatial-mode all|stochastic-pairs|stochastic-shared (default: all)\n"
@@ -82,10 +87,14 @@ FrameConfig frame_configuration(const Options &o) {
     c.estimator = o.estimator;
     c.coating_proposal = o.coating_proposal;
     c.coherent_film_jitter = o.coherent_film_jitter;
+    c.enhanced_shade_roles = o.enhanced_shade_roles;
+    c.exact_mutation_reuse = o.exact_mutation_reuse;
+    c.primary_hit_reuse = o.primary_hit_reuse;
     c.mutation_policy = o.mutation_policy;
     c.area_stencil = o.area_stencil;
     c.mutation_steps = o.estimator == FrameEstimator::area_replay ? o.mutation_steps : 0;
     c.area_path_domain = o.area_path_domain;
+    c.area_discovery = o.area_discovery;
     c.contribution_replay = o.contribution_replay;
     c.enhanced_temporal_reprojection = o.enhanced_temporal_reprojection;
     c.spatial_mode = o.spatial_mode;
@@ -232,6 +241,16 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 return "area direct continuation must be canonical, compact or collector";
             o.compact_direct_residual = value == "compact";
             o.fresh_direct_collector = value == "collector";
+        } else if (key == "--enhanced-shade-roles" || key == "--exact-mutation-reuse" ||
+                   key == "--primary-hit-reuse") {
+            if (value != "on" && value != "off")
+                return std::string(key) + " must be on or off";
+            if (key == "--enhanced-shade-roles")
+                o.enhanced_shade_roles = value == "on";
+            else if (key == "--exact-mutation-reuse")
+                o.exact_mutation_reuse = value == "on";
+            else
+                o.primary_hit_reuse = value == "on";
         } else if (key == "--area-direct-split") {
             if (value != "off" && value != "on")
                 return "area direct split must be off or on";
@@ -253,6 +272,11 @@ std::string parse_options(int argc, char **argv, Options &o) {
             o.area_path_domain = value == "summed"         ? FrameAreaPathDomain::summed
                                  : value == "contribution" ? FrameAreaPathDomain::contribution
                                                            : FrameAreaPathDomain::enhanced;
+        } else if (key == "--area-discovery") {
+            const auto policy = parse_frame_area_discovery(value);
+            if (!policy)
+                return "unknown Area discovery policy";
+            o.area_discovery = *policy;
         } else if (key == "--area-contribution-replay") {
             if (value != "full" && value != "prefix")
                 return "contribution replay must be full or prefix";
@@ -327,6 +351,19 @@ std::string parse_options(int argc, char **argv, Options &o) {
         } else
             return "unknown option: " + std::string(key);
     }
+    // The viewer fixes native packed one-event wavefront execution and full Area reuse.
+    // Scene opacity/vacuum and selected-library capabilities remain session admission checks.
+    if ((o.enhanced_shade_roles || o.exact_mutation_reuse || o.primary_hit_reuse) &&
+        (o.estimator != FrameEstimator::area_replay ||
+         o.area_path_domain != FrameAreaPathDomain::enhanced ||
+         o.selective_reuse != rypath_selective::Mode::full))
+        return "execution reuse/role options require full-domain Enhanced Area replay";
+    if (o.enhanced_shade_roles && (o.fresh_direct_collector || o.compact_direct_residual))
+        return "shade roles require canonical direct continuation";
+    if ((o.exact_mutation_reuse || o.primary_hit_reuse) && o.enhanced_direct_split)
+        return "exact mutation and primary hit reuse require unsplit Enhanced Area replay";
+    if (o.primary_hit_reuse && o.enhanced_temporal_reprojection)
+        return "primary hit reuse requires temporal reprojection off";
     if (o.coherent_film_jitter && (o.estimator != FrameEstimator::independent ||
                                    o.spectral_transport == SpectralTransportSelection::scalar ||
                                    o.spectral_transport == SpectralTransportSelection::packet))
@@ -383,6 +420,8 @@ std::string parse_options(int argc, char **argv, Options &o) {
          o.area_path_domain != FrameAreaPathDomain::enhanced ||
          o.area_stencil != FrameAreaStencil::paired_gaussian16))
         return "stochastic spatial modes require Enhanced paired-gaussian16";
+    if (auto reason = validate_frame_area_discovery(frame_configuration(o)); !reason.empty())
+        return reason;
     if (seen.contains("--variance-policy") && o.reconstruction != ReconstructionMode::temporal)
         return "variance policy requires temporal reconstruction";
     if (!o.help && o.demo == !o.scene.empty())

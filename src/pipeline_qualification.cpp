@@ -111,6 +111,7 @@ struct Options {
     FrameMutationPolicy mutation_policy = FrameMutationPolicy::automatic;
     FrameAreaStencil area_stencil = FrameAreaStencil::automatic;
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
+    FrameAreaDiscovery area_discovery = FrameAreaDiscovery::canonical;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     ResourceProfile resource_profile = ResourceProfile::standard;
     SpatialVariancePolicy variance_policy = SpatialVariancePolicy::paired;
@@ -203,6 +204,7 @@ const char *usage =
     "  --hero-wavelengths uniform|visible (hero only; default: visible)\n"
     "  --area-mutation-policy auto|legacy|spectral-refresh --area-stencil "
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
+    "  [--area-discovery canonical|delta-unit (experimental sampling law; default: canonical)]\n"
     "  [--area-path-domain summed|contribution|enhanced] [--area-contribution-replay full|prefix]\n"
     "  [--selective-layout interleaved|blocks64|surface-pairs (default: interleaved)]\n"
     "  [--selective-execution mixed|compact (default: mixed)]\n"
@@ -253,6 +255,10 @@ Options parse(int argc, char **argv) {
             o.area_path_domain = value == "summed"         ? FrameAreaPathDomain::summed
                                  : value == "contribution" ? FrameAreaPathDomain::contribution
                                                            : FrameAreaPathDomain::enhanced;
+        } else if (key == "--area-discovery") {
+            const auto policy = parse_frame_area_discovery(value);
+            require(policy.has_value(), "Area discovery must be canonical or delta-unit");
+            o.area_discovery = *policy;
         } else if (key == "--area-contribution-replay") {
             require(value == "full" || value == "prefix",
                     "Contribution replay must be full or prefix");
@@ -424,6 +430,10 @@ Options parse(int argc, char **argv) {
     for (const auto &r : o.regions)
         require(r.x0 < r.x1 && r.y0 < r.y1 && r.x1 <= o.width && r.y1 <= o.height,
                 "Metric region outside image");
+    require(o.area_discovery == FrameAreaDiscovery::canonical ||
+                (o.area_path_domain == FrameAreaPathDomain::enhanced && !o.direct_split &&
+                 o.selective_reuse == rypath_selective::Mode::full),
+            "Delta-unit discovery requires full-domain Enhanced Area without direct split");
     require(!o.fresh_direct_collector || (o.direct_split && !o.compact_direct_residual &&
                                           !o.compact_pairs && !o.temporal_reprojection),
             "Fresh direct collector requires direct split, canonical residual, pair "
@@ -905,6 +915,8 @@ Metadata metadata(const Options &o, const std::string &source, std::string kind,
     const bool area = arm.starts_with("area-");
     const bool split = o.direct_split && area;
     return {{"rypath.qual.kind", std::move(kind)},
+            {"rypath.area.discovery",
+             area ? frame_area_discovery_name(o.area_discovery) : "not-applicable"},
             {"rypath.area.direct_split", split ? "true" : "false"},
             {"rypath.area.direct_split_law", split ? "1" : "0"},
             {"rypath.area.direct_continuation",
@@ -927,7 +939,8 @@ Metadata metadata(const Options &o, const std::string &source, std::string kind,
              frame_benchmark::sampling_source_identity(
                  source, false, false, area ? rypath_selective::name(o.selective_reuse) : "full",
                  split, split && o.compact_direct_residual, area ? o.selective_tile_size : 1,
-                 split && o.fresh_direct_collector)},
+                 split && o.fresh_direct_collector,
+                 area && o.area_discovery == FrameAreaDiscovery::delta_unit)},
             {"rypath.frame.source", o.scene.string()},
             {"rypath.frame.build", RYPATH_BUILD_DESCRIPTION},
             {"rypath.qual.reconstruction", reconstruction_name(o.reconstruction)},
@@ -1346,6 +1359,7 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
     config.area_duplication = FrameAreaDuplication::off;
     if (mutations >= 0) {
         config.area_path_domain = o.area_path_domain;
+        config.area_discovery = o.area_discovery;
         config.contribution_replay = o.contribution_replay;
         config.enhanced_history_cap = o.enhanced_history_cap;
         config.history_cap_policy = o.history_cap_policy;
@@ -1544,7 +1558,8 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                  << quote(frame_benchmark::sampling_source_identity(
                         source_id, false, false, rypath_selective::name(raw_info->selective_reuse),
                         raw_info->enhanced_direct_split, raw_info->compact_direct_residual,
-                        raw_info->selective_tile_size, raw_info->fresh_direct_collector))
+                        raw_info->selective_tile_size, raw_info->fresh_direct_collector,
+                        raw_info->area_discovery == FrameAreaDiscovery::delta_unit))
                  << ",\"requested_area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(o.spatial_mode)) << ",\"area_spatial_mode\":"
                  << quote(frame_spatial_mode_name(raw_info->spatial_mode))
@@ -1564,6 +1579,10 @@ SeedAggregate evaluate(const Scene &scene, const Options &o, const Reference &re
                               ? "not-applicable"
                               : frame_contribution_replay_name(raw_info->contribution_replay))
                  << ",\"canonical_transport_version\":" << raw_info->canonical_transport_version
+                 << ",\"area_discovery\":"
+                 << quote(frame_area_discovery_name(raw_info->area_discovery))
+                 << ",\"area_discovery_capability_verified\":"
+                 << (raw_info->area_discovery_capability_verified ? "true" : "false")
                  << ",\"fresh_discovery_version\":" << raw_info->fresh_discovery_version
                  << ",\"paired_atlas\":" << atlas_json(raw_info->paired_atlas)
                  << ",\"logical_evaluations\":" << raw_info->logical_evaluations
@@ -1878,6 +1897,7 @@ std::string settings_json(const Options &o) {
         << ",\"area_temporal_reuse\":"
         << temporal_cap_value(o.history_cap_policy, FrameEstimator::area_replay, o.area_reuse,
                               o.enhanced_history_cap)
+        << ",\"requested_area_discovery\":" << quote(frame_area_discovery_name(o.area_discovery))
         << ",\"requested_area_path_domain\":"
         << quote(frame_area_path_domain_name(o.area_path_domain))
         << ",\"requested_area_contribution_replay\":"

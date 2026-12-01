@@ -31,6 +31,15 @@ int main() try {
     need(!frame_area_contribution_family(FrameAreaPathDomain::summed));
     const AreaPathDomainContext domain{2, 65, 1.f, 0, 1, 1};
     need(same_area_path_domain_context(domain, domain));
+    auto delta_domain = domain;
+    delta_domain.fresh_discovery_version =
+        frame_area_discovery_version(FrameAreaPathDomain::enhanced, FrameAreaDiscovery::delta_unit);
+    need(delta_domain.fresh_discovery_version == 2 &&
+         !same_area_path_domain_context(domain, delta_domain));
+    need(FrameConfig{}.area_discovery == FrameAreaDiscovery::canonical);
+    need(frame_area_discovery_version(FrameAreaPathDomain::enhanced) == 1);
+    need(parse_frame_area_discovery("delta-unit") == FrameAreaDiscovery::delta_unit);
+    need(!parse_frame_area_discovery("delta"));
     using DomainWords = std::array<std::uint32_t, sizeof(domain) / 4>;
     const auto domain_words = std::bit_cast<DomainWords>(domain);
     // Every mode/depth/scale/replay word participates, including a one-bit scale
@@ -146,6 +155,12 @@ int main() try {
             need(!valid_enhanced_area_evaluation_accounting(pixels, history, mutations, false, 0, 0,
                                                             logical, logical));
         }
+    need(valid_enhanced_area_evaluation_accounting(21, true, 4, true, 100, 51, 80, 231, 4, false,
+                                                   9));
+    need(!valid_enhanced_area_evaluation_accounting(21, true, 4, true, 100, 51, 80, 231, 4, false,
+                                                    8));
+    need(!valid_enhanced_area_evaluation_accounting(21, false, 1, false, 84, 42, 0, 126, 4, false,
+                                                    42));
     std::cout << "Exact Area evaluation context and physical/cached/logical accounting passed\n";
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

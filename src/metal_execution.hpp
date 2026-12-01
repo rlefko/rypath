@@ -19,7 +19,8 @@ id<MTLFunction> load_function(id<MTLLibrary> library, NSString *name, std::strin
 id<MTLComputePipelineState> load_pipeline(id<MTLDevice> device, id<MTLLibrary> library,
                                           NSString *name, std::string &diagnostic,
                                           id<MTLFunction> intersection = nil,
-                                          MTLFunctionConstantValues *constants = nil);
+                                          MTLFunctionConstantValues *constants = nil,
+                                          NSUInteger max_total_threads = 0);
 id<MTLFunction> load_patch_intersection(id<MTLLibrary> library, std::string &diagnostic);
 id<MTLIntersectionFunctionTable> make_intersection_table(id<MTLComputePipelineState> pipeline,
                                                          id<MTLFunction> intersection,
