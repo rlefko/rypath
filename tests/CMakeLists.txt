@@ -2425,11 +2425,15 @@ if(RYPATH_ENABLE_METAL)
     rypath_configure_host_target(rypath_frame_leaf_texture_tests)
     add_test(NAME render.leaf_texture_proof COMMAND rypath_frame_leaf_texture_tests --proof-only)
     add_test(NAME metal.frame_leaf_textures COMMAND rypath_frame_leaf_texture_tests)
+    add_test(NAME metal.frame_leaf_mutations COMMAND rypath_frame_leaf_texture_tests --mutations)
     set_tests_properties(metal.frame_leaf_textures PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "MTL_DEBUG_LAYER=1")
+    # Cold production pipeline compilation is included, as in the original leaf fixture.
+    set_tests_properties(metal.frame_leaf_mutations PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "MTL_DEBUG_LAYER=1")
     foreach(capability IN ITEMS DEVICE RAY_TRACING)
         if(RYPATH_ALLOW_NO_METAL_${capability})
             target_compile_definitions(rypath_frame_leaf_texture_tests PRIVATE RYPATH_ALLOW_NO_METAL_${capability}=1)
             set_tests_properties(metal.frame_leaf_textures PROPERTIES SKIP_RETURN_CODE 77)
+            set_tests_properties(metal.frame_leaf_mutations PROPERTIES SKIP_RETURN_CODE 77)
         endif()
     endforeach()
 endif()
@@ -2463,4 +2467,30 @@ if(APPLE AND RYPATH_ENABLE_METAL)
     if(RYPATH_ALLOW_NO_METAL_DEVICE OR RYPATH_ALLOW_NO_METAL_RAY_TRACING)
         set_tests_properties(metal.surface_pairs metal.compact_selective_collector metal.selective_collector metal.selective_reuse metal.selective_direct_reuse metal.selective_direct_compact metal.selective_compact metal.selective_blocks metal.selective_blocks_direct metal.selective_blocks_direct_compact PROPERTIES SKIP_RETURN_CODE 77)
     endif()
+endif()
+
+if(RYPATH_ENABLE_METAL)
+    # Compile only the geometry adapter: avoid rebuilding the full renderer for this gate.
+    add_executable(rypath_stable_intersector_probe stable_intersector_probe.mm geometry_reference.cpp
+        ../src/metal_backend.mm ../src/metal_geometry.mm)
+    target_link_libraries(rypath_stable_intersector_probe PRIVATE rypath_geometry
+        "${RYPATH_METAL_FRAMEWORK}" "${RYPATH_FOUNDATION_FRAMEWORK}")
+    set_target_properties(rypath_stable_intersector_probe PROPERTIES OBJCXX_STANDARD 20
+        OBJCXX_STANDARD_REQUIRED YES RUNTIME_OUTPUT_DIRECTORY "${rypath_runtime_directory}")
+    target_compile_options(rypath_stable_intersector_probe PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+    rypath_configure_host_target(rypath_stable_intersector_probe)
+    add_dependencies(rypath_stable_intersector_probe rypath_stable_intersector_shader)
+endif()
+if(RYPATH_ENABLE_METAL)
+    add_test(NAME metal.stable_intersector_control COMMAND rypath_stable_intersector_probe
+        "${rypath_stable_intersector_library}" --baseline)
+    set_tests_properties(metal.stable_intersector_control PROPERTIES TIMEOUT 120
+        ENVIRONMENT "MTL_DEBUG_LAYER=1")
+    foreach(capability DEVICE RAY_TRACING)
+        if(RYPATH_ALLOW_NO_METAL_${capability})
+            target_compile_definitions(rypath_stable_intersector_probe PRIVATE
+                RYPATH_ALLOW_NO_METAL_${capability}=1)
+            set_tests_properties(metal.stable_intersector_control PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+    endforeach()
 endif()
