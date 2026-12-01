@@ -11,7 +11,9 @@ budgets remain open. Fresh spectral path evaluation alone exceeds them.
 The [native 540p one-mutation study](native-540-one-mutation.md) separates fresh
 spectral shading, mutation replay and spatial imports. Independent PT with native
 MetalFX clears the mean budgets in the short static screen. Full Enhanced with a
-mutation remains above the p95 targets.
+mutation remains above the p95 targets. Combining specialized shading and exact
+lens reuse cut motion-sequence p95 from 218 to 201 ms on Cornell and 444 to
+424 ms on Pavilion night in the three-seed M4 Max comparison.
 
 The native 960×540 investigation measures direct reuse, selective reuse and
 signed reconstruction independently. Short full-domain screens and eight held-out

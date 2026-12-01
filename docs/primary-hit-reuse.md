@@ -21,8 +21,9 @@ result, the frame serial, owner and validity. The frame's first fresh reset
 invalidates the entries. Only the initial event (`count=1`, `crossings=0`) may
 capture or read a hit; exact ray words, serial and owner must match. The renderer
 and acceleration structures remain immutable throughout that frame. A mismatch
-runs the ordinary query and updates the entry. A cache hit preserves the
-ordinary wavelength assignment before processing the returned hit.
+runs the ordinary query. It updates the entry only if a subsequent mutation
+could read it. A cache hit preserves the ordinary wavelength assignment
+before processing the returned hit.
 
 Captures are per owner, not pooled slot, so pool recycling and queue reordering
 do not transfer geometry between rays. Existing dispatch barriers publish writes
