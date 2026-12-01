@@ -41,11 +41,11 @@ bookkeeping. Every one-mutation submission attempted 518,400 transitions.
 
 On Prism, fresh discovery executed 1.275 million path steps per frame against
 1.291 million in independent PT. The different work inside each step matters
-more here than bounce count. Even eliminating the mutation pass would leave
-fresh discovery alone over budget on all four scenes. Conversely, mutation
-plus spatial reuse already cost 78.3, 121.5, 175.6 and 174.5 GPU ms
-respectively. Those two passes exceed the entire per-scene budget even if
-fresh shading were free. Both sides need a different cost structure.
+more here than bounce count. In these instrumented runs, fresh discovery alone
+exceeded the per-scene budget on all four scenes. Mutation plus spatial
+reuse also exceeded it, at 78.3, 121.5, 175.6 and 174.5 GPU ms respectively.
+That makes both costs priorities. The uninstrumented complete-frame
+measurements below determine the speed decision.
 
 ## Execution experiments
 
