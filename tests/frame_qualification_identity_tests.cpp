@@ -47,6 +47,27 @@ FrameConfig config() {
     c.contribution_replay = FrameContributionReplay::prefix;
     return c;
 }
+void primary_hit_controls() {
+    auto c = config();
+    auto f = enhanced();
+    f.primary_hit_counts = {2, 1, 5, 5};
+    f.primary_hit_cache_bytes = 2 * sizeof(primary_hit_wire::Entry) * 6;
+    check(!valid_frame_qualification_identity(c, f, 6), "unrequested primary-hit cache rejected");
+    c.primary_hit_reuse = true;
+    check(valid_frame_qualification_identity(c, f, 6), "primary-hit cache identity accepted");
+    auto bad = f;
+    bad.primary_hit_counts[1] = 3;
+    check(!valid_frame_qualification_identity(c, bad, 6),
+          "primary hits exceed eligibility rejected");
+    bad = f;
+    ++bad.primary_hit_counts[2];
+    check(!valid_frame_qualification_identity(c, bad, 6),
+          "more captures than primary queries rejected");
+    bad = f;
+    --bad.primary_hit_cache_bytes;
+    check(!valid_frame_qualification_identity(c, bad, 6),
+          "wrong primary cache byte receipt rejected");
+}
 void history_cap_controls() {
     auto c = config();
     auto f = enhanced();
@@ -384,6 +405,7 @@ void atlas() {
 } // namespace
 int main() {
     try {
+        primary_hit_controls();
         history_cap_controls();
         direct_split_identity_controls();
         fresh_controls();

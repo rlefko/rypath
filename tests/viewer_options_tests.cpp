@@ -23,7 +23,7 @@ struct Parsed {
     viewer::Options options;
     std::string diagnostic;
 };
-Parsed parse(std::initializer_list<std::string> arguments) {
+Parsed parse(std::vector<std::string> arguments) {
     std::vector<std::string> storage{"rypath-viewer"};
     storage.insert(storage.end(), arguments.begin(), arguments.end());
     std::vector<char *> argv;
@@ -41,6 +41,64 @@ viewer::Options accepted(std::initializer_list<std::string> arguments) {
 }
 void rejected(std::initializer_list<std::string> arguments, const std::string &reason) {
     require(!parse(arguments).diagnostic.empty(), "Invalid options accepted: " + reason);
+}
+void execution_options() {
+    const auto defaults = accepted({"--demo"});
+    const auto baseline = viewer::frame_configuration(defaults);
+    require(!baseline.enhanced_shade_roles && !baseline.exact_mutation_reuse &&
+                !baseline.primary_hit_reuse,
+            "Viewer keeps canonical execution defaults");
+    const std::vector<std::string> enhanced{"--scene",     "fixture.pbrt",       "--estimator",
+                                            "area-replay", "--area-path-domain", "enhanced"};
+    for (const auto key :
+         {"--enhanced-shade-roles", "--exact-mutation-reuse", "--primary-hit-reuse"}) {
+        auto args = enhanced;
+        args.insert(args.end(), {key, "on"});
+        const auto parsed = parse(args);
+        require(parsed.diagnostic.empty(), "Valid Enhanced execution option");
+        const auto config = viewer::frame_configuration(parsed.options);
+        const auto receipt = viewer::measurement_report(parsed.options, {}, {}, "empty", 0);
+        std::string field = std::string(key).substr(2);
+        std::replace(field.begin(), field.end(), '-', '_');
+        require(receipt.find("\"requested_" + field + "\":true") != std::string::npos,
+                "Enabled request receipt survives even without completed frames");
+        require(config.enhanced_shade_roles ==
+                        (std::string_view(key) == "--enhanced-shade-roles") &&
+                    config.exact_mutation_reuse ==
+                        (std::string_view(key) == "--exact-mutation-reuse") &&
+                    config.primary_hit_reuse == (std::string_view(key) == "--primary-hit-reuse"),
+                "Each option reaches exactly its actual FrameConfig field");
+        require(parse({"--demo", key, "off"}).diagnostic.empty(),
+                "Explicit off is compatible with demo");
+        require(!parse({"--demo", key, "on"}).diagnostic.empty(), "On requires Enhanced PBRT");
+        require(!parse({"--demo", key, "invalid"}).diagnostic.empty(),
+                "Execution option value bound");
+        require(!parse({"--demo", key}).diagnostic.empty(), "Execution option requires value");
+        require(!parse({"--demo", key, "off", key, "off"}).diagnostic.empty(),
+                "No duplicate flags");
+        args.insert(args.end(), {"--selective-reuse", "half", "--area-stencil", "paired-gaussian16",
+                                 "--area-spatial-mode", "stochastic-shared", "--mutations", "0"});
+        require(!parse(args).diagnostic.empty(), "Execution option rejects selective route");
+    }
+    auto all = enhanced;
+    all.insert(all.end(), {"--enhanced-shade-roles", "on", "--exact-mutation-reuse", "on",
+                           "--primary-hit-reuse", "on", "--mutations", "0"});
+    require(parse(all).diagnostic.empty(), "Combined options admit zero mutation control");
+    all.back() = "4";
+    require(parse(all).diagnostic.empty(), "Combined options retain supported mutation counts");
+    all.insert(all.end(), {"--area-temporal-reprojection", "dual"});
+    require(!parse(all).diagnostic.empty(), "Primary hit reuse rejects motion reconstruction");
+    auto split = enhanced;
+    split.insert(split.end(), {"--area-contribution-replay", "prefix", "--mutations", "0",
+                               "--area-direct-split", "on", "--enhanced-shade-roles", "on"});
+    require(parse(split).diagnostic.empty(), "Role specialization retains canonical direct split");
+    for (const auto key : {"--exact-mutation-reuse", "--primary-hit-reuse"}) {
+        auto invalid = split;
+        invalid.insert(invalid.end(), {key, "on"});
+        require(!parse(invalid).diagnostic.empty(), "Reuse rejects direct split");
+    }
+    split.insert(split.end(), {"--area-direct-continuation", "compact"});
+    require(!parse(split).diagnostic.empty(), "Roles reject compact direct continuation");
 }
 void spectral_and_area_policies() {
     const auto coherent = accepted(
@@ -514,6 +572,11 @@ void measurement_contracts() {
         {2, .3, .1, "static", false},   {3, .4, .1, "rotation", false},
         {4, .5, .1, "rotation", false}, {5, .6, .1, "rotation", false},
         {6, .7, .1, "rotation", false}};
+    frames[0].qualification_identity_verified = true;
+    frames[0].effective.mutation_cached_evaluations = 7;
+    frames[0].effective.primary_hit_cache_bytes = 128;
+    frames[0].effective.primary_hit_counts = {10, 9, 2, 3};
+    frames[0].effective.enhanced_pair_compaction = true;
     frames[0].effective.enhanced_direct_split = true;
     frames[0].effective.fresh_direct_collector = true;
     frames[0].effective.direct_collector_law = 1;
@@ -527,6 +590,18 @@ void measurement_contracts() {
         {0, .1, 1, true}, {1, .2, 2, true}, {1, .25, 2.5, true}, {2, .3, 3, true},
         {3, .4, 4, true}, {4, .5, 0, true}, {5, .6, 0, false}};
     const auto report = viewer::measurement_report(o, frames, drawables, "complete", 7);
+    require(
+        report.find("\"requested_enhanced_shade_roles\":false") != std::string::npos &&
+            report.find("\"requested_exact_mutation_reuse\":false") != std::string::npos &&
+            report.find("\"requested_primary_hit_reuse\":false") != std::string::npos &&
+            report.find("\"mutation_cached_evaluations\":7,\"primary_hit_cache_bytes\":128,"
+                        "\"primary_hit_eligible\":10,\"primary_hit_reused_queries\":9,\"primary_"
+                        "hit_captures\":2,"
+                        "\"primary_hit_physical_queries\":3,\"enhanced_pair_compaction\":true") !=
+                std::string::npos &&
+            report.find("\"qualification_identity_verified\":true") != std::string::npos &&
+            report.find("\"qualification_identity_verified\":false") != std::string::npos,
+        "Requests and actual frame receipts remain distinct, including zero/unverified frames");
     require(report.find("\"fresh_direct_collector\":true,\"direct_collector_law\":1,\"direct_"
                         "collector_state_bytes\":48") != std::string::npos,
             "Viewer measurement records effective collector law and state bytes");
@@ -586,6 +661,7 @@ void paths_are_only_parsed() {
 } // namespace
 int main() {
     try {
+        execution_options();
         spectral_and_area_policies();
         enhanced_configuration();
         defaults_and_modes();

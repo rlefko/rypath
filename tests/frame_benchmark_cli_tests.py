@@ -45,6 +45,17 @@ assert "--area-path-domain summed|contribution|enhanced" in help_text
 assert "--area-contribution-replay full|prefix" in help_text
 assert "--area-temporal-cache on|off" in help_text
 assert "--area-suffix-cache on|off" in help_text
+assert "--enhanced-shade-roles on|off" in help_text
+assert "--shade-max-threads 0..1024" in help_text
+for value in ("yes", "On", ""):
+    result = invoke(["--demo", "--output", "x.json", "--enhanced-shade-roles", value])
+    assert "enhanced shade roles must be on or off" in result.stderr
+for value in ("-1", "1025", "64x"):
+    result = invoke(["--demo", "--output", "x.json", "--shade-max-threads", value])
+    assert "shade max threads must be 0 through 1024" in result.stderr
+for flag, value in (("--enhanced-shade-roles", "on"), ("--shade-max-threads", "64")):
+    result = invoke(["--demo", "--output", "x.json", flag, value])
+    assert "shade role/thread specialization requires" in result.stderr
 assert "--area-direct-split on|off" in help_text
 assert "--area-direct-continuation canonical|compact|collector" in help_text
 for value in ("invalid", "Compact", ""):
@@ -127,6 +138,8 @@ for option, values in (
     ("--area-path-domain", ("invalid", "Contribution", "0")),
     ("--area-contribution-replay", ("invalid", "Full", "0")),
     ("--area-temporal-cache", ("invalid", "On", "0")),
+    ("--exact-mutation-reuse", ("invalid", "On", "0")),
+    ("--primary-hit-reuse", ("invalid", "On", "0")),
     ("--area-suffix-cache", ("invalid", "On", "0")),
     ("--area-pair-compaction", ("invalid", "On", "0")),
     ("--area-temporal-reprojection", ("invalid", "Dual", "on", "0")),
@@ -500,7 +513,7 @@ with tempfile.TemporaryDirectory() as directory:
             "--estimator", "area-replay", "--target-scale", "0.125"])
     settings = json.loads(destination.read_text())["settings"]
     assert settings["estimator"] == "area-replay" and settings["replay_contract"] == 1
-    assert settings["area_contract"] == 24
+    assert settings["area_contract"] == 25
     assert settings["requested_area_path_domain"] == settings["area_path_domain"] == "summed"
     assert settings["effective_area_path_domain"] is None
     for mode in ("off", "initial-seed", "initial-atom", "current"):
@@ -546,6 +559,25 @@ with tempfile.TemporaryDirectory() as directory:
         atlas_settings = json.loads(destination.read_text())["settings"]
         assert atlas_settings["requested_area_stencil"] == stencil
         assert atlas_settings["paired_atlas_identity"] is None
+    # Exact reuse implies compact admission independently of the explicit flag
+    # and its argument order; profiling must preserve this resolution.
+    for profiled in (False, True):
+        for mode in ("default", "off", "on"):
+            compaction = () if mode == "default" else ("--area-pair-compaction", mode)
+            for reverse in (False, True):
+                exact = ("--exact-mutation-reuse", "on")
+                flags = (*compaction, *exact) if reverse else (*exact, *compaction)
+                destination = root / f"exact-compaction-{profiled}-{mode}-{reverse}.json"
+                invoke(["--scene", str(malformed), "--output", str(destination),
+                        "--estimator", "area-replay", "--area-path-domain", "enhanced",
+                        "--area-contribution-replay", "prefix", "--spectral-transport", "hero",
+                        *flags, *(["--profile-stages"] if profiled else [])])
+                selected = json.loads(destination.read_text())["settings"]
+                assert selected["exact_mutation_reuse"] is True
+                assert selected["requested_area_pair_compaction"] == (mode == "on")
+                assert selected["area_pair_compaction"] is True
+                assert selected["effective_area_pair_compaction"] is None
+                assert selected["profile_stages"] == profiled
     for domain in ("summed", "contribution", "enhanced"):
         destination = root / f"area-domain-{domain}.json"
         invoke(["--scene", str(malformed), "--output", str(destination),
@@ -670,7 +702,7 @@ with tempfile.TemporaryDirectory() as directory:
                 "--estimator", "area-replay"])
         settings = json.loads(destination.read_text())["settings"]
         assert settings["requested_area_output"] == settings["area_output"] == policy
-        assert settings["area_contract"] == 24
+        assert settings["area_contract"] == 25
         assert settings["area_source_mis"] == "source-target-mis-v1"
     destination = root / "shared-spatial-mode.json"
     invoke(["--scene", str(malformed), "--output", str(destination),

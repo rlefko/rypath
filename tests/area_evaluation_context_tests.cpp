@@ -146,6 +146,12 @@ int main() try {
             need(!valid_enhanced_area_evaluation_accounting(pixels, history, mutations, false, 0, 0,
                                                             logical, logical));
         }
+    need(valid_enhanced_area_evaluation_accounting(21, true, 4, true, 100, 51, 80, 231, 4, false,
+                                                   9));
+    need(!valid_enhanced_area_evaluation_accounting(21, true, 4, true, 100, 51, 80, 231, 4, false,
+                                                    8));
+    need(!valid_enhanced_area_evaluation_accounting(21, false, 1, false, 84, 42, 0, 126, 4, false,
+                                                    42));
     std::cout << "Exact Area evaluation context and physical/cached/logical accounting passed\n";
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

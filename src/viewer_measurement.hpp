@@ -78,6 +78,7 @@ struct PipelineObservation {
     bool reconstruction_reset = false;
     ReconstructionMode mode = ReconstructionMode::raw_rgb;
     std::optional<double> reconstruction_gpu_seconds{};
+    bool qualification_identity_verified = false;
 };
 struct DrawableObservation {
     std::uint64_t sample = 0;
@@ -179,6 +180,9 @@ inline std::string measurement_report(const Options &o,
         << ",\"requested_direct_continuation\":"
         << json_string(rypath::frame_direct_continuation_name(o.compact_direct_residual,
                                                               o.fresh_direct_collector))
+        << ",\"requested_enhanced_shade_roles\":" << (o.enhanced_shade_roles ? "true" : "false")
+        << ",\"requested_exact_mutation_reuse\":" << (o.exact_mutation_reuse ? "true" : "false")
+        << ",\"requested_primary_hit_reuse\":" << (o.primary_hit_reuse ? "true" : "false")
         << ",\"requested_fresh_direct_collector\":" << (o.fresh_direct_collector ? "true" : "false")
         << ",\"area_path_domain\":" << json_string(frame_area_path_domain_name(o.area_path_domain))
         << ",\"selective_reuse\":" << json_string(rypath_selective::name(o.selective_reuse))
@@ -252,7 +256,9 @@ inline std::string measurement_report(const Options &o,
         if (!first)
             out << ',';
         first = false;
-        out << "{\"sample\":" << f.sample << ",\"phase\":" << json_string(f.phase)
+        out << "{\"qualification_identity_verified\":"
+            << (f.qualification_identity_verified ? "true" : "false") << ",\"sample\":" << f.sample
+            << ",\"phase\":" << json_string(f.phase)
             << ",\"startup\":" << (f.startup ? "true" : "false")
             << ",\"completed_seconds\":" << f.completed_time
             << ",\"pipeline_seconds\":" << f.pipeline_seconds
@@ -303,7 +309,15 @@ inline std::string measurement_report(const Options &o,
             << ",\"direct_collector_law\":" << f.effective.direct_collector_law
             << ",\"direct_collector_state_bytes\":" << f.effective.direct_collector_state_bytes
             << ",\"direct_residual_paths\":" << f.effective.direct_residual_paths;
-        out << ",\"effective_area_stencil\":"
+        out << ",\"mutation_cached_evaluations\":" << f.effective.mutation_cached_evaluations
+            << ",\"primary_hit_cache_bytes\":" << f.effective.primary_hit_cache_bytes
+            << ",\"primary_hit_eligible\":" << f.effective.primary_hit_counts[0]
+            << ",\"primary_hit_reused_queries\":" << f.effective.primary_hit_counts[1]
+            << ",\"primary_hit_captures\":" << f.effective.primary_hit_counts[2]
+            << ",\"primary_hit_physical_queries\":" << f.effective.primary_hit_counts[3]
+            << ",\"enhanced_pair_compaction\":"
+            << (f.effective.enhanced_pair_compaction ? "true" : "false")
+            << ",\"effective_area_stencil\":"
             << json_string(frame_area_stencil_name(f.effective.area_stencil))
             << ",\"effective_mutation_policy\":"
             << json_string(frame_mutation_policy_name(f.effective.mutation_policy))

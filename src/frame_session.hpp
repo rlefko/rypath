@@ -233,6 +233,9 @@ struct FrameConfig {
     // Enhanced retains the selected owned record/scale; camera/context changes
     // replay both directions. False provides a full-replay validation control.
     bool cache_temporal_evaluations = true;
+    // Experimental latent-lens reuse for generic Enhanced atoms; enables compact admission.
+    bool exact_mutation_reuse = false;
+    bool primary_hit_reuse = false; // Experimental opaque/vacuum wavelength-mutation closest hit.
     // Upper limit on prior-frame confidence. Duplication-based reduction is biased.
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
@@ -242,6 +245,10 @@ struct FrameConfig {
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
+    // Experimental execution-only fresh/imported Enhanced shade specialization.
+    bool enhanced_shade_roles = false;
+    // Zero keeps Metal's compiler default; dispatch width remains group_width.
+    std::uint32_t shade_max_threads = 0;
     // Experimental admission of nonnull Enhanced requests; all fresh owners run.
     bool compact_enhanced_pairs = false;
     // Fresh extraction ends before temporal/spatial reuse and publishes no history.
@@ -331,6 +338,9 @@ struct FrameInfo {
     std::uint64_t area_serial = 0;
     bool history_used = false;
     bool temporal_evaluation_cache_used = false;
+    std::uint64_t mutation_cached_evaluations = 0;
+    std::array<std::uint64_t, 4> primary_hit_counts{};
+    std::uint64_t primary_hit_cache_bytes = 0;
     std::uint32_t enhanced_history_cap = 0; // Maximum, zero without Enhanced temporal reuse.
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     bool enhanced_suffix_cache = false;

@@ -121,21 +121,26 @@ id<MTLFunction> load_function(id<MTLLibrary> library, NSString *name, std::strin
 id<MTLComputePipelineState> load_pipeline(id<MTLDevice> device, id<MTLLibrary> library,
                                           NSString *name, std::string &diagnostic,
                                           id<MTLFunction> intersection,
-                                          MTLFunctionConstantValues *constants) {
+                                          MTLFunctionConstantValues *constants,
+                                          NSUInteger max_total_threads) {
     id<MTLFunction> function = load_function(library, name, diagnostic, constants);
     if (function == nil)
         return nil;
     NSError *error = nil;
 
     id<MTLComputePipelineState> pipeline;
-    if (intersection == nil) {
+    if (intersection == nil && max_total_threads == 0) {
         pipeline = [device newComputePipelineStateWithFunction:function error:&error];
     } else {
         MTLComputePipelineDescriptor *descriptor = [[MTLComputePipelineDescriptor alloc] init];
         descriptor.computeFunction = function;
-        MTLLinkedFunctions *linked = [MTLLinkedFunctions linkedFunctions];
-        linked.functions = @[ intersection ];
-        descriptor.linkedFunctions = linked;
+        if (max_total_threads != 0)
+            descriptor.maxTotalThreadsPerThreadgroup = max_total_threads;
+        if (intersection != nil) {
+            MTLLinkedFunctions *linked = [MTLLinkedFunctions linkedFunctions];
+            linked.functions = @[ intersection ];
+            descriptor.linkedFunctions = linked;
+        }
         pipeline = [device newComputePipelineStateWithDescriptor:descriptor
                                                          options:MTLPipelineOptionNone
                                                       reflection:nil

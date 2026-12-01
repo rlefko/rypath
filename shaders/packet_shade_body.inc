@@ -88,6 +88,33 @@ const rypath_image_light::Images light_images{image_textures, image_levels,  ima
 rypath_bdpt::Resources resources{
     alpha,           knots,        emissions, emitters, environment,
     environment_cdf, light_images, &tables,   scene,    intersection_table};
+if (rypath_primary_hit::enabled() && (alpha_enabled || native_triangle_hint_mode != 0u)) {
+    wavefront_fail(a, wf::invalid_config);
+    return;
+}
+if (rypath_primary_hit::enabled() && (a.config->primary_hit_enabled || a.config->primary_hit_step) && state.count == 1u && state.crossings == 0u) {
+    bool wavelength = false;
+    if (a.config->primary_hit_step) {
+        const rypath_mutation::MutationIdentity identity{owner, a.config->contribution_serial_low,
+                                                         a.config->contribution_serial_high,
+                                                         p.seed_low, p.seed_high};
+        const auto entropy = rypath_mutation::decision_words(
+            identity, a.config->primary_hit_step - 1u, rypath_mutation::Entropy::proposal);
+        if (entropy.status != rypath_mutation::Status::ok) {
+            wavefront_fail(a, wf::invalid_sample);
+            return;
+        }
+        wavelength = (entropy.value.x & 3u) == uint(rypath_mutation::Block::wavelength) ||
+                     (a.config->primary_hit_policy && (entropy.value.x & 0x80000000u));
+    }
+    resources.primary_cache = {a.primary_hits,
+                               a.counters->primary_hit_counts,
+                               a.config->contribution_serial_low,
+                               a.config->contribution_serial_high,
+                               owner,
+                               wavelength,
+                               a.config->primary_hit_enabled != 0};
+}
 rypath_replay::ReplayState replay{};
 if (a.config->replay_enabled) {
     if (owner >= a.config->pixel_count) {
@@ -147,6 +174,13 @@ if (wavefront_selective_pt(a, owner)) {
 if (wavefront_enhanced() && !wavefront_selective_pt(a, owner)) {
     auto enhanced =
         reinterpret_cast<device rypath_enhanced_runtime::State *>(a.contribution_state)[slot];
+    // A wrong host role must fail visibly rather than reinterpret an owner.
+    const uint role = rypath_enhanced_runtime::shade_role();
+    if (role > 2u || (role != 0u &&
+        (enhanced.requested_slot == rypath_enhanced_path::fresh_slot) != (role == 1u))) {
+        wavefront_fail(a, wf::invalid_sample);
+        return;
+    }
     rypath_enhanced_runtime::Sink sink{enhanced,
                                        a.cie,
                                        p,
