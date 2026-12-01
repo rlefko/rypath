@@ -2866,7 +2866,7 @@ void delta_discovery_controls() {
     auto scene = enhanced_cavity();
     scene.max_depth = 6;
     scene.materials[0].constant = .9f;
-    for (unsigned mutations : {0u, 3u}) {
+    for (unsigned mutations : {0u, 4u}) {
         auto canonical = enhanced_config();
         canonical.width = canonical.height = 7;
         canonical.capacity = 11;
