@@ -89,8 +89,13 @@
                 ? trace_masked_surface(incoming, r.scene, all_visible, r.alpha)
                 : trace_surface(closest, incoming, r.scene, all_visible, r.intersection_table);
         }
-        if (rypath_primary_hit::enabled() && count == 1u && crossings == 0u && !primary_cached)
-            rypath_primary_hit::store(r.primary_cache, incoming, hit, p.instance_count != 0);
+        if (rypath_primary_hit::enabled() && count == 1u && crossings == 0u && !primary_cached &&
+            (r.primary_cache.capture || r.primary_cache.read)) {
+            if (p.instance_count != 0)
+                atomic_fetch_add_explicit(r.primary_cache.counts + 3, 1u, memory_order_relaxed);
+            if (r.primary_cache.capture)
+                rypath_primary_hit::store(r.primary_cache, incoming, hit);
+        }
 #endif
         if (!hit.valid) {
             sample.status = wire::invalid_hit;

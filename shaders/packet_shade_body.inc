@@ -92,7 +92,7 @@ if (rypath_primary_hit::enabled() && (alpha_enabled || native_triangle_hint_mode
     wavefront_fail(a, wf::invalid_config);
     return;
 }
-if (rypath_primary_hit::enabled() && state.count == 1u && state.crossings == 0u) {
+if (rypath_primary_hit::enabled() && (a.config->primary_hit_enabled || a.config->primary_hit_step) && state.count == 1u && state.crossings == 0u) {
     bool wavelength = false;
     if (a.config->primary_hit_step) {
         const rypath_mutation::MutationIdentity identity{owner, a.config->contribution_serial_low,
@@ -112,7 +112,8 @@ if (rypath_primary_hit::enabled() && state.count == 1u && state.crossings == 0u)
                                a.config->contribution_serial_low,
                                a.config->contribution_serial_high,
                                owner,
-                               wavelength};
+                               wavelength,
+                               a.config->primary_hit_enabled != 0};
 }
 rypath_replay::ReplayState replay{};
 if (a.config->replay_enabled) {

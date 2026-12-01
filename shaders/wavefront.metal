@@ -104,8 +104,9 @@ inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
     return c.primary_hit_enabled <= 1 && c.primary_hit_step <= 4 && c.primary_hit_policy <= 1 &&
            c.primary_hit_reset <= 1 &&
-           (!c.primary_hit_enabled || (wavefront_enhanced() && c.packet_layout == 0 &&
-                                       c.packet_events == 1 && !c.mapped_evaluation)) &&
+           (!(c.primary_hit_enabled || c.primary_hit_step) ||
+            (wavefront_enhanced() && c.packet_layout == 0 && c.packet_events == 1 &&
+             !c.mapped_evaluation)) &&
            c.fresh_direct_collector <= 1 &&
            (!c.fresh_direct_collector ||
             (c.direct_split && !c.compact_direct_residual &&

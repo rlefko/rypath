@@ -60,9 +60,9 @@ void primary_hit_controls() {
     check(!valid_frame_qualification_identity(c, bad, 6),
           "primary hits exceed eligibility rejected");
     bad = f;
-    ++bad.primary_hit_counts[3];
+    ++bad.primary_hit_counts[2];
     check(!valid_frame_qualification_identity(c, bad, 6),
-          "primary query/capture mismatch rejected");
+          "more captures than primary queries rejected");
     bad = f;
     --bad.primary_hit_cache_bytes;
     check(!valid_frame_qualification_identity(c, bad, 6),

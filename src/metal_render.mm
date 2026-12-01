@@ -4980,9 +4980,9 @@ struct FrameSession::Impl {
                 return;
             }
             const auto &primary_counts = counters.primary_hit_counts;
-            if (primary_counts[1] > primary_counts[0] || primary_counts[3] != primary_counts[2] ||
-                std::uint64_t(primary_counts[1]) + primary_counts[2] > pixels ||
-                primary_counts[0] > std::uint64_t(primary_counts[1]) + primary_counts[2] ||
+            if (primary_counts[1] > primary_counts[0] || primary_counts[2] > primary_counts[3] ||
+                std::uint64_t(primary_counts[1]) + primary_counts[3] > pixels ||
+                primary_counts[0] > std::uint64_t(primary_counts[1]) + primary_counts[3] ||
                 (!config.primary_hit_reuse && (primary_counts[0] || primary_counts[1] ||
                                                primary_counts[2] || primary_counts[3]))) {
                 fail("GPU primary hit cache query accounting mismatch");
@@ -5533,12 +5533,21 @@ struct FrameSession::Impl {
                         area_leaf >= area_wire::mutation_config_begin &&
                         area_leaf < area_wire::temporal_reverse_config;
                     auto *primary_config = static_cast<wavefront_wire::Config *>(b.config.contents);
-                    primary_config->primary_hit_enabled = config.primary_hit_reuse;
                     primary_config->primary_hit_step =
                         config.primary_hit_reuse && area_leaf >= area_wire::mutation_config_begin &&
                                 area_leaf < area_wire::temporal_reverse_config
                             ? area_leaf - area_wire::mutation_config_begin + 1u
                             : 0u;
+                    // Cache only before a future mutation. The last proposal can read
+                    // an existing entry; its miss and the later spatial pass have no consumer.
+                    const bool before_mutations = area_leaf == 0 || area_leaf == 1 ||
+                                                  area_leaf == area_wire::temporal_reverse_config;
+                    const bool between_mutations =
+                        primary_config->primary_hit_step != 0 &&
+                        primary_config->primary_hit_step < config.mutation_steps;
+                    primary_config->primary_hit_enabled = config.primary_hit_reuse &&
+                                                          config.mutation_steps != 0 &&
+                                                          (before_mutations || between_mutations);
                     primary_config->primary_hit_policy =
                         config.mutation_policy == FrameMutationPolicy::spectral_refresh;
                     primary_config->primary_hit_reset = area_leaf == 0;

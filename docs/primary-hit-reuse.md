@@ -30,6 +30,8 @@ between replay phases; only one path owns a pixel inside a phase. The candidate
 budgets both cache slots and retains them with the ordinary wavefront buffers.
 Two 1920x1080 slots reserve 348,364,800 bytes; 960x540 reserves 87,091,200 bytes.
 
+The integrated experiment writes entries only when a later mutation can use them. The last mutation can read an entry. A miss at that step and all subsequent spatial imports never write entries. The physical query counter covers capture or lookup work within that schedule.
+
 Per-frame JSON reports `primary_hit_eligible`, `primary_hit_reused_queries`,
 `primary_hit_captures`, `primary_hit_physical_queries` and
 `primary_hit_cache_bytes`. Opaque nonempty geometry makes every hit one actual

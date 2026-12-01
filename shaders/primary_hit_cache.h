@@ -8,7 +8,7 @@ struct Context {
     device rypath::primary_hit_wire::Entry *entries = nullptr;
     device atomic_uint *counts = nullptr; // eligible, hit, capture, physical primary query
     uint serial_low = 0, serial_high = 0, owner = 0;
-    bool read = false;
+    bool read = false, capture = false;
 };
 inline void key(ray incoming, thread uint *words) {
     words[0] = as_type<uint>(incoming.origin.x);
@@ -44,7 +44,7 @@ inline bool lookup(const thread Context &c, ray incoming, thread SurfaceHit &hit
     atomic_fetch_add_explicit(c.counts + 1, 1u, memory_order_relaxed);
     return true;
 }
-inline void store(const thread Context &c, ray incoming, const thread SurfaceHit &hit, bool query) {
+inline void store(const thread Context &c, ray incoming, const thread SurfaceHit &hit) {
     auto e = rypath::primary_hit_wire::Entry{};
     key(incoming, e.ray);
     e.hit[0] = uint(hit.type);
@@ -62,7 +62,5 @@ inline void store(const thread Context &c, ray incoming, const thread SurfaceHit
     e.valid = uint(hit.valid);
     c.entries[c.owner] = e;
     atomic_fetch_add_explicit(c.counts + 2, 1u, memory_order_relaxed);
-    if (query)
-        atomic_fetch_add_explicit(c.counts + 3, 1u, memory_order_relaxed);
 }
 } // namespace rypath_primary_hit

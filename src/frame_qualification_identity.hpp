@@ -163,9 +163,11 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     if ((c.primary_hit_reuse &&
          (!enhanced || !wavefront ||
           f.primary_hit_cache_bytes != 2 * n * sizeof(primary_hit_wire::Entry))) ||
-        f.primary_hit_counts[1] + f.primary_hit_counts[2] > f.completed_evaluations ||
+        f.primary_hit_counts[3] > f.completed_evaluations ||
+        f.primary_hit_counts[1] > f.completed_evaluations - f.primary_hit_counts[3] ||
         f.primary_hit_counts[1] > f.primary_hit_counts[0] ||
-        f.primary_hit_counts[2] != f.primary_hit_counts[3] ||
+        f.primary_hit_counts[2] > f.primary_hit_counts[3] ||
+        f.primary_hit_counts[0] - f.primary_hit_counts[1] > f.primary_hit_counts[3] ||
         (!c.primary_hit_reuse &&
          (f.primary_hit_counts != std::array<std::uint64_t, 4>{} || f.primary_hit_cache_bytes)))
         return fail("Qualification primary-hit reuse accounting mismatch");
