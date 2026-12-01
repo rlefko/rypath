@@ -233,6 +233,8 @@ struct FrameConfig {
     // Enhanced retains the selected owned record/scale; camera/context changes
     // replay both directions. False provides a full-replay validation control.
     bool cache_temporal_evaluations = true;
+    // Experimental latent-lens reuse for generic Enhanced atoms; enables compact admission.
+    bool exact_mutation_reuse = false;
     // Upper limit on prior-frame confidence. Duplication-based reduction is biased.
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
@@ -331,6 +333,7 @@ struct FrameInfo {
     std::uint64_t area_serial = 0;
     bool history_used = false;
     bool temporal_evaluation_cache_used = false;
+    std::uint64_t mutation_cached_evaluations = 0;
     std::uint32_t enhanced_history_cap = 0; // Maximum, zero without Enhanced temporal reuse.
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     bool enhanced_suffix_cache = false;

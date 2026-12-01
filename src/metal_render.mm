@@ -146,7 +146,7 @@ bool frame_pair_compaction_enabled(const FrameConfig &config) {
     return config.execution == FrameExecution::wavefront &&
            config.estimator == FrameEstimator::area_replay &&
            config.area_path_domain == FrameAreaPathDomain::enhanced &&
-           config.compact_enhanced_pairs;
+           (config.compact_enhanced_pairs || config.exact_mutation_reuse);
 }
 bool frame_motion_enabled(const FrameConfig &config) {
     return config.execution == FrameExecution::wavefront &&
@@ -3229,7 +3229,7 @@ struct FrameSession::Impl {
             return error;
         wavefront = std::make_shared<FrameWavefrontPrograms>();
         auto handshake =
-            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v31", error);
+            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v32", error);
         if (handshake == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(wavefront_wire::Contract)
@@ -3803,7 +3803,7 @@ struct FrameSession::Impl {
         area = std::make_shared<FrameAreaPrograms>();
         history = std::make_shared<FrameAreaHistory>();
         std::string error;
-        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v24", error);
+        auto probe = metal::load_pipeline(r.device, library, @"rypath_area_contract_v25", error);
         if (probe == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(area_wire::Contract)
@@ -4252,7 +4252,8 @@ struct FrameSession::Impl {
                 static_cast<std::uint32_t>(config.selective_reuse),
                 config.selective_tile_size,
                 static_cast<std::uint32_t>(config.history_cap_policy),
-                config.enhanced_direct_split ? 1u : 0u};
+                config.enhanced_direct_split ? 1u : 0u,
+                config.exact_mutation_reuse ? 1u : 0u};
             std::memcpy(b.config[index].contents, &cfg, sizeof(cfg));
             auto encoder = area->argument_encoder;
             [encoder setArgumentBuffer:b.arguments[index] offset:0];
@@ -4581,7 +4582,7 @@ struct FrameSession::Impl {
         FrameAreaContext source_context;
         int area_merge = -1;
         bool area_reset = true, area_finalizing = false;
-        std::uint32_t leaf_completed = 0, leaf_null_completed = 0;
+        std::uint32_t leaf_completed = 0, leaf_null_completed = 0, leaf_cached_completed = 0;
         std::optional<std::uint32_t> leaf_admitted_work_count;
         std::uint64_t pending_cached_evaluations = 0, leaf_packet_step_invocations = 0;
         MetalRenderScene::Impl *renderer = nullptr; // retained by frame's resource lease
@@ -4769,7 +4770,8 @@ struct FrameSession::Impl {
                                             {frame->info.stochastic_forward_atlas,
                                              frame->info.stochastic_canonical_atlas})
                                       : 4u,
-                                  config.area_reuse == FrameAreaReuse::fresh)
+                                  config.area_reuse == FrameAreaReuse::fresh,
+                                  frame->info.mutation_cached_evaluations)
                             : frame->info.analytic_null_evaluations == 0 &&
                                   valid_area_evaluation_accounting(
                                       pixels, frame->info.history_used, config.mutation_steps,
@@ -4905,15 +4907,23 @@ struct FrameSession::Impl {
             if ((!compact_pairs && counters.work_count) ||
                 (compact_pairs &&
                  (counters.work_count > pixels ||
-                  std::uint64_t(counters.work_count) + counters.null_completed != pixels ||
-                  counters.next_pixel < counters.null_completed ||
+                  std::uint64_t(counters.work_count) + counters.null_completed +
+                          counters.cached_completed !=
+                      pixels ||
+                  std::uint64_t(counters.next_pixel) <
+                      std::uint64_t(counters.null_completed) + counters.cached_completed ||
                   counters.current > counters.work_count ||
                   (leaf_admitted_work_count &&
                    *leaf_admitted_work_count != counters.work_count)))) {
                 fail("GPU Enhanced pair admission counter accounting mismatch");
                 return;
             }
-            if (counters.failure || counters.null_completed > counters.completed ||
+            if (counters.failure ||
+                std::uint64_t(counters.null_completed) + counters.cached_completed >
+                    counters.completed ||
+                (counters.cached_completed &&
+                 (!config.exact_mutation_reuse || area_leaf < area_wire::mutation_config_begin ||
+                  area_leaf >= area_wire::temporal_reverse_config)) ||
                 (config.area_path_domain != FrameAreaPathDomain::enhanced &&
                  counters.null_completed) ||
                 (history && area_leaf == 0 && counters.null_completed && !selective_fresh) ||
@@ -4930,7 +4940,9 @@ struct FrameSession::Impl {
                 leaf_admitted_work_count = counters.work_count;
             if (counters.completed < leaf_completed ||
                 counters.null_completed < leaf_null_completed ||
-                counters.null_completed - leaf_null_completed >
+                counters.cached_completed < leaf_cached_completed ||
+                std::uint64_t(counters.null_completed - leaf_null_completed) +
+                        (counters.cached_completed - leaf_cached_completed) >
                     counters.completed - leaf_completed) {
                 fail("GPU replay completion counter regressed");
                 return;
@@ -4948,13 +4960,18 @@ struct FrameSession::Impl {
             }
             record_work(command,
                         (counters.completed - leaf_completed) -
-                            (counters.null_completed - leaf_null_completed),
+                            (counters.null_completed - leaf_null_completed) -
+                            (counters.cached_completed - leaf_cached_completed),
                         counters.current, packet_step_delta);
             {
                 std::lock_guard lock(frame->info_mutex);
                 frame->info.completed_evaluations +=
                     (counters.completed - leaf_completed) -
-                    (counters.null_completed - leaf_null_completed);
+                    (counters.null_completed - leaf_null_completed) -
+                    (counters.cached_completed - leaf_cached_completed);
+                frame->info.mutation_cached_evaluations +=
+                    counters.cached_completed - leaf_cached_completed;
+                frame->info.cached_evaluations += counters.cached_completed - leaf_cached_completed;
                 if (!selective_fresh)
                     frame->info.analytic_null_evaluations +=
                         counters.null_completed - leaf_null_completed;
@@ -4991,6 +5008,7 @@ struct FrameSession::Impl {
             }
             leaf_completed = counters.completed;
             leaf_null_completed = counters.null_completed;
+            leaf_cached_completed = counters.cached_completed;
             if (counters.completed == pixels) {
                 if (!history) {
                     frame->completed.notify_all();
@@ -5001,7 +5019,7 @@ struct FrameSession::Impl {
                     programs = selective_enhanced_programs;
                     first = true;
                     variant = 0;
-                    leaf_completed = leaf_null_completed = 0;
+                    leaf_completed = leaf_null_completed = leaf_cached_completed = 0;
                     leaf_packet_step_invocations = 0;
                     leaf_admitted_work_count.reset();
                     launch();
@@ -5047,7 +5065,7 @@ struct FrameSession::Impl {
                 first = true;
                 variant = 0;
                 leaf_completed = 0;
-                leaf_null_completed = 0;
+                leaf_null_completed = leaf_cached_completed = 0;
                 leaf_packet_step_invocations = 0;
                 leaf_admitted_work_count.reset();
                 launch();
@@ -5090,6 +5108,9 @@ struct FrameSession::Impl {
                 // launch follows completion of the prior consuming command. No
                 // in-flight command observes mutation of this slot-owned config.
                 auto *wavefront_config = static_cast<wavefront_wire::Config *>(b.config.contents);
+                wavefront_config->mutation_reuse = config.exact_mutation_reuse &&
+                                                   area_leaf >= area_wire::mutation_config_begin &&
+                                                   area_leaf < area_wire::temporal_reverse_config;
                 wavefront_config->mapped_evaluation = motion_mapped && reverse ? 1u : 0u;
                 wavefront_config->direct_split = !selective_pt_part && config.enhanced_direct_split;
                 wavefront_config->compact_direct_residual =
@@ -5396,6 +5417,12 @@ struct FrameSession::Impl {
                     }
                 }
                 if (!area_finalizing && first) {
+                    // Cached temporal directions can advance area_leaf during
+                    // this encoding pass. Stamp the actual initialized leaf.
+                    static_cast<wavefront_wire::Config *>(b.config.contents)->mutation_reuse =
+                        config.exact_mutation_reuse &&
+                        area_leaf >= area_wire::mutation_config_begin &&
+                        area_leaf < area_wire::temporal_reverse_config;
                     generic(programs->reset, std::uint64_t(config.width) * config.height, false,
                             "wavefront.reset");
                     if (frame_pair_compaction_enabled(config) || selective_fresh) {
@@ -6186,6 +6213,15 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
           config.area_path_domain != FrameAreaPathDomain::enhanced))) {
         result.diagnostic =
             "Enhanced history cap must be 1 through 20 and requires Enhanced Area replay";
+        return result;
+    }
+    if (config.exact_mutation_reuse &&
+        (config.execution != FrameExecution::wavefront ||
+         config.estimator != FrameEstimator::area_replay ||
+         config.area_path_domain != FrameAreaPathDomain::enhanced ||
+         config.area_reuse != FrameAreaReuse::full || config.enhanced_direct_split ||
+         config.selective_reuse != rypath_selective::Mode::full)) {
+        result.diagnostic = "Exact mutation reuse requires full Enhanced wavefront Area";
         return result;
     }
     if (config.mutation_steps != 0 && config.mutation_steps != 1 && config.mutation_steps != 2 &&

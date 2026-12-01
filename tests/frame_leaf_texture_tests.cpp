@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -226,10 +227,12 @@ void proof_controls() {
     leaves(true); // Validate image/coating/alpha payload before device admission.
     std::cout << "Leaf graph proof and fixture validation passed\n";
 }
-void paired(const RenderScene &scene, FrameConfig config, const std::filesystem::path &library,
-            bool legacy = false) {
+std::uint64_t paired(const RenderScene &scene, FrameConfig config,
+                     const std::filesystem::path &library, bool legacy = false,
+                     bool exact_mutations = false) {
     auto oracle = config;
     oracle.force_generic_texture_graphs = true;
+    oracle.exact_mutation_reuse = false;
     auto pair = FrameSessionTestAccess::build_shared_scene(scene, oracle, config, library);
     need(pair.status == GeometryStatus::success && pair.sessions[0] && pair.sessions[1],
          pair.diagnostic);
@@ -242,7 +245,7 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
     const auto effective_mutation_policy = config.mutation_policy == FrameMutationPolicy::automatic
                                                ? FrameMutationPolicy::legacy
                                                : config.mutation_policy;
-    std::uint64_t attempts = 0, accepts = 0;
+    std::uint64_t attempts = 0, accepts = 0, cached = 0;
     for (const std::uint64_t index : {0ull, 1ull, 2ull, (1ull << 32) + 7}) {
         FrameInfo info[2];
         FrameCapture captures[2];
@@ -262,14 +265,20 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                  "Actual mutation policy differs from requested/resolved law");
         attempts += b.mutation_attempts;
         accepts += b.mutation_accepts;
+        cached += b.mutation_cached_evaluations;
+        if (exact_mutations)
+            std::cout << "Exact lens cache index=" << index
+                      << " hits=" << b.mutation_cached_evaluations
+                      << " physical=" << b.completed_evaluations << std::endl;
         need(a.completed_samples == std::uint64_t(config.width) * config.height &&
                  a.completed_samples == b.completed_samples &&
                  a.logical_evaluations == b.logical_evaluations &&
-                 a.completed_evaluations == b.completed_evaluations &&
-                 a.cached_evaluations == b.cached_evaluations &&
+                 (a.completed_evaluations ==
+                  b.completed_evaluations + b.mutation_cached_evaluations) &&
+                 (a.cached_evaluations + b.mutation_cached_evaluations == b.cached_evaluations) &&
                  a.analytic_null_evaluations == b.analytic_null_evaluations &&
-                 a.enhanced_suffix_hits == b.enhanced_suffix_hits &&
-                 a.enhanced_suffix_misses == b.enhanced_suffix_misses &&
+                 (exact_mutations || (a.enhanced_suffix_hits == b.enhanced_suffix_hits &&
+                                      a.enhanced_suffix_misses == b.enhanced_suffix_misses)) &&
                  a.area_stencil_offsets == b.area_stencil_offsets &&
                  a.mutation_attempts == b.mutation_attempts &&
                  a.mutation_accepts == b.mutation_accepts &&
@@ -279,10 +288,18 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                                                  : 0u),
              "Path/evaluation/cache accounting differs");
         exact_capture(captures[0], captures[1]);
-        if (config.estimator == FrameEstimator::area_replay)
-            selected_history(
-                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], a.area_serial),
-                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], b.area_serial));
+        if (config.estimator == FrameEstimator::area_replay) {
+            const auto x =
+                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], a.area_serial);
+            const auto y =
+                FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], b.area_serial);
+            selected_history(x, y);
+            if (exact_mutations)
+                need(x.temporal.size() == y.temporal.size() &&
+                         std::memcmp(x.temporal.data(), y.temporal.data(),
+                                     x.temporal.size() * sizeof(area_wire::Temporal)) == 0,
+                     "Mutation temporal tuple mismatch");
+        }
     }
     if (config.estimator == FrameEstimator::area_replay && config.mutation_steps) {
         if (expected)
@@ -292,6 +309,7 @@ void paired(const RenderScene &scene, FrameConfig config, const std::filesystem:
                   << " law=" << frame_mutation_policy_name(effective_mutation_policy)
                   << " attempts=" << attempts << " accepts=" << accepts << '\n';
     }
+    return cached;
 }
 void gpu_controls(const std::filesystem::path &library, bool legacy) {
     FrameConfig c;
@@ -326,6 +344,32 @@ void gpu_controls(const std::filesystem::path &library, bool legacy) {
     c.enhanced_suffix_cache = false;
     paired(leaves(true), c, library);
     std::cout << "Leaf transport same-AS raw/history/accounting controls passed\n";
+}
+void exact_mutation_controls() {
+    FrameConfig c;
+    c.width = 17;
+    c.height = 9;
+    c.seed = 61002;
+    c.capacity = 5;
+    c.quantum = 1;
+    c.estimator = FrameEstimator::area_replay;
+    c.area_path_domain = FrameAreaPathDomain::enhanced;
+    c.contribution_replay = FrameContributionReplay::prefix;
+    c.mutation_steps = 4;
+    c.compact_enhanced_pairs = true;
+    c.exact_mutation_reuse = true;
+    c.area_stencil = FrameAreaStencil::paired_gaussian16;
+    c.spatial_mode = FrameSpatialMode::shared;
+    paired(fixture(), c, {}, false, true);
+    auto sky = fixture();
+    sky.geometry = {};
+    sky.instance_materials = {};
+    sky.instance_emissions = {};
+    sky.instance_surface_transforms = {};
+    sky.environment.fill(1.f);
+    need(paired(sky, c, {}, false, true) > 0, "Pinhole sky must exercise exact reuse");
+    sky.perspective_lens = PerspectiveLens{.1f, 4, {1, 0, 0}, {0, 1, 0}};
+    need(paired(sky, c, {}, false, true) == 0, "Finite aperture must replay all lens proposals");
 }
 void mutation_controls() {
     FrameConfig c;
@@ -364,8 +408,9 @@ int main(int argc, char **argv) try {
     if (argc == 2 && std::string_view(argv[1]) == "--proof-only")
         return 0;
     const bool legacy = argc == 3 && std::string_view(argv[1]) == "--legacy-library";
+    const bool exact_mutations = argc == 2 && std::string_view(argv[1]) == "--exact-mutations";
     const bool mutations = argc == 2 && std::string_view(argv[1]) == "--mutations";
-    need(argc == 1 || legacy || mutations,
+    need(argc == 1 || legacy || mutations || exact_mutations,
          "Only --proof-only, --mutations or --legacy-library PATH is accepted");
     const auto device = query_metal_device();
 #ifdef RYPATH_ALLOW_NO_METAL_DEVICE
@@ -378,6 +423,10 @@ int main(int argc, char **argv) try {
         return 77;
 #endif
     need(device.device.compute_ray_tracing, "Compute ray tracing unavailable");
+    if (exact_mutations) {
+        exact_mutation_controls();
+        return 0;
+    }
     if (mutations)
         mutation_controls();
     else

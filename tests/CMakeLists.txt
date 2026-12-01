@@ -2426,6 +2426,8 @@ if(RYPATH_ENABLE_METAL)
     add_test(NAME render.leaf_texture_proof COMMAND rypath_frame_leaf_texture_tests --proof-only)
     add_test(NAME metal.frame_leaf_textures COMMAND rypath_frame_leaf_texture_tests)
     add_test(NAME metal.frame_leaf_mutations COMMAND rypath_frame_leaf_texture_tests --mutations)
+    add_test(NAME metal.frame_exact_mutations COMMAND rypath_frame_leaf_texture_tests --exact-mutations)
+    set_tests_properties(metal.frame_exact_mutations PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "MTL_DEBUG_LAYER=1")
     set_tests_properties(metal.frame_leaf_textures PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "MTL_DEBUG_LAYER=1")
     # Cold production pipeline compilation is included, as in the original leaf fixture.
     set_tests_properties(metal.frame_leaf_mutations PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "MTL_DEBUG_LAYER=1")

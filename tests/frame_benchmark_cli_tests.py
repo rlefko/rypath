@@ -127,6 +127,7 @@ for option, values in (
     ("--area-path-domain", ("invalid", "Contribution", "0")),
     ("--area-contribution-replay", ("invalid", "Full", "0")),
     ("--area-temporal-cache", ("invalid", "On", "0")),
+    ("--exact-mutation-reuse", ("invalid", "On", "0")),
     ("--area-suffix-cache", ("invalid", "On", "0")),
     ("--area-pair-compaction", ("invalid", "On", "0")),
     ("--area-temporal-reprojection", ("invalid", "Dual", "on", "0")),
@@ -500,7 +501,7 @@ with tempfile.TemporaryDirectory() as directory:
             "--estimator", "area-replay", "--target-scale", "0.125"])
     settings = json.loads(destination.read_text())["settings"]
     assert settings["estimator"] == "area-replay" and settings["replay_contract"] == 1
-    assert settings["area_contract"] == 24
+    assert settings["area_contract"] == 25
     assert settings["requested_area_path_domain"] == settings["area_path_domain"] == "summed"
     assert settings["effective_area_path_domain"] is None
     for mode in ("off", "initial-seed", "initial-atom", "current"):
@@ -670,7 +671,7 @@ with tempfile.TemporaryDirectory() as directory:
                 "--estimator", "area-replay"])
         settings = json.loads(destination.read_text())["settings"]
         assert settings["requested_area_output"] == settings["area_output"] == policy
-        assert settings["area_contract"] == 24
+        assert settings["area_contract"] == 25
         assert settings["area_source_mis"] == "source-target-mis-v1"
     destination = root / "shared-spatial-mode.json"
     invoke(["--scene", str(malformed), "--output", str(destination),

@@ -123,7 +123,7 @@ inline bool area_config(constant AreaArguments &a, uint pixel) {
         ulong(c.pixel_count) * c.mutation_steps > 0xfffffffful ||
         !reservoir::positive_normal(c.target_scale) ||
         c.output_mode > aw::conditional_mean_output ||
-        c.mutation_policy > aw::spectral_refresh_mutation ||
+        c.mutation_policy > aw::spectral_refresh_mutation || c.exact_mutation_reuse > 1 ||
         c.stencil > aw::paired_gaussian16_stencil || c.temporal_cache > 1 ||
         (c.temporal_cache && !c.history_used) || c.temporal_reprojection > 1 ||
         (c.temporal_reprojection &&
@@ -903,7 +903,7 @@ inline bool area_add_output(constant AreaArguments &a, uint pixel, AreaNumber sc
     a.raw_xyz[pixel] = sum;
     return true;
 }
-kernel void rypath_area_contract_v24(device aw::Contract *out [[buffer(0)]]) {
+kernel void rypath_area_contract_v25(device aw::Contract *out [[buffer(0)]]) {
     *out = {aw::contract,
             sizeof(aw::Config),
             sizeof(aw::History),
@@ -1694,6 +1694,28 @@ kernel void rypath_area_mutation_prepare(constant wire::Parameters &p [[buffer(0
     a.replay[pixel] = proposal.payload;
     // Symmetric mutation changes U only; j remains fixed on the counting domain.
     area_prepare_evaluation(a, pixel, source.selected_slot, source.record);
+    // A generic chart evaluates the original replay tape without reconnecting
+    // coordinates. Its unit measure and transport are independent of pinhole
+    // lens words. Owned charts deliberately fall back: their reconstruction
+    // arithmetic need not reproduce the cached source tuple.
+    if (a.config->exact_mutation_reuse && p.lens_radius == 0 &&
+        proposal.block == mutation::Block::lens && area_enhanced(a) &&
+        enhanced_path::unit_density({source.target_h_fraction, source.target_h_exponent})) {
+        const auto record = a.enhanced_records[ulong(source.record.bank) * a.config->pixel_count +
+                                               source.record.pixel];
+        if (rypath_enhanced_chart::canonical_generic(record)) {
+            const ew::Reference destination{ew::fresh_bank, pixel};
+            if (!area_copy_record(a, pixel, source.selected_slot, source.record, destination))
+                return;
+            auto receipt = a.enhanced_evaluation[pixel];
+            receipt.target_h_fraction = source.target_h_fraction;
+            receipt.target_h_exponent = source.target_h_exponent;
+            receipt.ready = 1;
+            a.enhanced_evaluation[pixel] = receipt;
+            a.contribution_evaluation[pixel] = {source.selected_slot, source.selected_slot, 0.f, 1};
+            a.leaf_xyz[pixel] = source.xyz;
+        }
+    }
 }
 struct AreaMutationResult {
     AreaNumber normalizer{0, 0};

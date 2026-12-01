@@ -6,7 +6,7 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 31,
+    contract = 32,
     default_capacity = 65536,
     // Experimental explicit --capacity opt-in; default allocation remains unchanged.
     maximum_capacity = 131072,
@@ -73,6 +73,7 @@ struct Config {
     Word selective_reuse = 0, selective_fresh = 0;
     Word compact_direct_residual = 0;
     Word fresh_direct_collector = 0;
+    Word mutation_reuse = 0;
 };
 #if defined(__METAL_VERSION__)
 using Counter = metal::atomic_uint;
@@ -87,6 +88,7 @@ struct Counters {
     Counter suffix_hits[3], suffix_misses;
     Counter work_count;
     Counter queued_slots_lo, queued_slots_hi;
+    Counter cached_completed;
 };
 struct DispatchArguments {
     Word x, y, z;
@@ -104,7 +106,7 @@ struct Contract {
     Word suffix_entry_bytes, donor_bytes;
     Word direct_fresh_state_bytes, direct_fresh_state_alignment;
 };
-static_assert(sizeof(Config) == 84 && sizeof(Counters) == 64 && sizeof(DispatchArguments) == 12 &&
+static_assert(sizeof(Config) == 88 && sizeof(Counters) == 68 && sizeof(DispatchArguments) == 12 &&
                   sizeof(Contract) == 120,
               "Wavefront host/shader ABI");
 static_assert(contribution_evaluation_id == 18 && contribution_state_id == 19,

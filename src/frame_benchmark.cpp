@@ -67,6 +67,7 @@ struct Options {
     fs::path scene, output, capture, preview, reconstructed_capture;
     bool demo = false, profile_stages = false;
     bool cache_temporal_evaluations = true;
+    bool exact_mutation_reuse = false;
     bool enhanced_suffix_cache = true;
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
@@ -194,6 +195,7 @@ const char *usage =
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
     "  [--area-duplication off|initial-seed|initial-atom|current (diagnostic only; default: off)]\n"
     "  [--mutations 0|1|2|4 (default: 1)]\n"
+    "  [--exact-mutation-reuse on|off (generic pinhole lens; enables compact admission)]\n"
     "  [--area-temporal-cache on|off (exact memoization; default: on)]\n"
     "  [--area-direct-continuation canonical|compact|collector (experimental; default: "
     "canonical)]\n"
@@ -391,6 +393,10 @@ std::string parse(int argc, char **argv, Options &o) {
                 o.area_output = rypath::FrameAreaOutput::conditional_mean;
             else
                 return "area output must be selected or conditional-mean";
+        } else if (key == "--exact-mutation-reuse") {
+            if (value != "on" && value != "off")
+                return "exact mutation reuse must be on or off";
+            o.exact_mutation_reuse = value == "on";
         } else if (key == "--area-temporal-cache") {
             if (value != "on" && value != "off")
                 return "area temporal cache must be on or off";
@@ -601,6 +607,12 @@ std::string parse(int argc, char **argv, Options &o) {
             o.spectral_transport == rypath::SpectralTransportSelection::packet)
             return "contribution path domain requires a PBRT scene with effective hero transport";
     }
+    if (o.exact_mutation_reuse &&
+        (o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.area_reuse != rypath::FrameAreaReuse::full || o.enhanced_direct_split ||
+         o.selective_reuse != rypath_selective::Mode::full))
+        return "exact mutation reuse requires full Enhanced Area replay";
     if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs))
         return "fresh direct collector requires direct split, "
                "uncompressed pairs";
@@ -958,7 +970,8 @@ struct Observation : rypath::FrameStatisticsSample {
     bool coherent_film_jitter = false;
     std::uint64_t sample_index = 0, completed_samples = 0, camera_upload_bytes = 0,
                   command_count = 0, area_serial = 0, history_generation = 0,
-                  completed_evaluations = 0, cached_evaluations = 0, analytic_null_evaluations = 0,
+                  completed_evaluations = 0, cached_evaluations = 0,
+                  mutation_cached_evaluations = 0, analytic_null_evaluations = 0,
                   logical_evaluations = 0, fresh_candidates = 0, mutation_attempts = 0,
                   mutation_accepts = 0;
     std::uint32_t temporal_candidates = 0, spatial_candidates = 0;
@@ -1384,6 +1397,7 @@ struct Report {
             << ",\"area_temporal_reuse\":"
             << temporal_cap_value(options.history_cap_policy, options.estimator, options.area_reuse,
                                   options.enhanced_history_cap)
+            << ",\"exact_mutation_reuse\":" << (options.exact_mutation_reuse ? "true" : "false")
             << ",\"mutation_steps\":" << options.mutation_steps << ",\"effective_mutation_steps\":"
             << (options.estimator == rypath::FrameEstimator::area_replay ? options.mutation_steps
                                                                          : 0)
@@ -1419,14 +1433,14 @@ struct Report {
             << (options.execution == rypath::FrameExecution::wavefront &&
                         options.estimator == rypath::FrameEstimator::area_replay &&
                         options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                        options.compact_enhanced_pairs
+                        (options.compact_enhanced_pairs || options.exact_mutation_reuse)
                     ? "true"
                     : "false")
             << ",\"effective_area_pair_compaction\":"
             << (area_path_domain_effective
                     ? (options.execution == rypath::FrameExecution::wavefront &&
                                options.area_path_domain == rypath::FrameAreaPathDomain::enhanced &&
-                               options.compact_enhanced_pairs
+                               (options.compact_enhanced_pairs || options.exact_mutation_reuse)
                            ? "true"
                            : "false")
                     : "null")
@@ -1700,6 +1714,7 @@ struct Report {
                 << (f.temporal_evaluation_cache_used ? "true" : "false")
                 << ",\"completed_evaluations\":" << f.completed_evaluations
                 << ",\"analytic_null_evaluations\":" << f.analytic_null_evaluations
+                << ",\"mutation_cached_evaluations\":" << f.mutation_cached_evaluations
                 << ",\"cached_evaluations\":" << f.cached_evaluations
                 << ",\"logical_evaluations\":" << f.logical_evaluations
                 << ",\"fresh_candidates\":" << f.fresh_candidates << ",\"gpu_stages\":";
@@ -1854,6 +1869,8 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.frame.analytic_null_evaluations",
          std::to_string(info.source.analytic_null_evaluations)},
         {"rypath.frame.cached_evaluations", std::to_string(info.source.cached_evaluations)},
+        {"rypath.frame.mutation_cached_evaluations",
+         std::to_string(info.source.mutation_cached_evaluations)},
         {"rypath.frame.logical_evaluations", std::to_string(info.source.logical_evaluations)},
         {"rypath.frame.sample", std::to_string(info.source.sample_index)},
         {"rypath.frame.film_sampling",
@@ -1922,6 +1939,7 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.area.temporal_reuse",
          temporal_cap_value(options.history_cap_policy, options.estimator, options.area_reuse,
                             options.enhanced_history_cap, false)},
+        {"rypath.area.exact_mutation_reuse", options.exact_mutation_reuse ? "true" : "false"},
         {"rypath.area.mutations",
          std::to_string(options.estimator == rypath::FrameEstimator::area_replay
                             ? options.mutation_steps
@@ -2148,6 +2166,7 @@ int run(const Options &options) {
         config.contribution_replay = options.contribution_replay;
         config.area_output = options.area_output;
         config.cache_temporal_evaluations = options.cache_temporal_evaluations;
+        config.exact_mutation_reuse = options.exact_mutation_reuse;
         config.enhanced_history_cap = options.enhanced_history_cap;
         config.history_cap_policy = options.history_cap_policy;
         config.enhanced_suffix_cache = options.enhanced_suffix_cache;
@@ -2251,7 +2270,8 @@ int run(const Options &options) {
                                                    {info.stochastic_forward_atlas,
                                                     info.stochastic_canonical_atlas})
                                              : 4u,
-                                         options.area_reuse == rypath::FrameAreaReuse::fresh)
+                                         options.area_reuse == rypath::FrameAreaReuse::fresh,
+                                         info.mutation_cached_evaluations)
                                    : info.analytic_null_evaluations == 0 &&
                                          rypath::valid_area_evaluation_accounting(
                                              pixels, info.history_used, options.mutation_steps,
@@ -2487,6 +2507,7 @@ int run(const Options &options) {
                     observation.coherent_film_jitter = info.coherent_film_jitter;
                     observation.completed_evaluations = info.completed_evaluations;
                     observation.cached_evaluations = info.cached_evaluations;
+                    observation.mutation_cached_evaluations = info.mutation_cached_evaluations;
                     observation.analytic_null_evaluations = info.analytic_null_evaluations;
                     observation.logical_evaluations = info.logical_evaluations;
                     observation.temporal_evaluation_cache_used =
@@ -2798,6 +2819,8 @@ int run(const Options &options) {
                      std::to_string(frame_info.fresh_discovery_version)},
                     {"rypath.frame.cached_evaluations",
                      std::to_string(frame_info.cached_evaluations)},
+                    {"rypath.frame.mutation_cached_evaluations",
+                     std::to_string(frame_info.mutation_cached_evaluations)},
                     {"rypath.frame.logical_evaluations",
                      std::to_string(frame_info.logical_evaluations)},
                     {"rypath.frame.fresh_candidates", std::to_string(frame_info.fresh_candidates)},
