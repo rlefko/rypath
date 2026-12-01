@@ -22,7 +22,7 @@ enum : Word {
     selective_pt_bundle_constant = 38,
     direct_fresh_constant = 40,
     selective_direct_fresh_constant = 44,
-    import_categories_constant = 45
+    import_categories_constant = 46
 };
 enum Failure : Word {
     invalid_config = 1u,
