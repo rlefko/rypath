@@ -245,6 +245,10 @@ struct FrameConfig {
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
+    // Experimental execution-only fresh/imported Enhanced shade specialization.
+    bool enhanced_shade_roles = false;
+    // Zero keeps Metal's compiler default; dispatch width remains group_width.
+    std::uint32_t shade_max_threads = 0;
     // Experimental admission of nonnull Enhanced requests; all fresh owners run.
     bool compact_enhanced_pairs = false;
     // Fresh extraction ends before temporal/spatial reuse and publishes no history.

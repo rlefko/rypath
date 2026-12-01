@@ -12,6 +12,13 @@
 #include "frame_sensor.h"
 
 namespace rypath_enhanced_runtime {
+// Optional execution role: 0 retains the generic sink, 1 fresh, 2 imported.
+// The host selects this at the existing whole-leaf dispatch boundary.
+constant uint shade_role_specialization
+    [[function_constant(rypath::wavefront_wire::enhanced_shade_role_constant)]];
+inline uint shade_role() {
+    return is_function_constant_defined(shade_role_specialization) ? shade_role_specialization : 0u;
+}
 constant bool direct_split_specialization
     [[function_constant(rypath::wavefront_wire::direct_split_constant)]];
 constant bool compact_direct_specialization
@@ -227,7 +234,9 @@ struct Sink {
         return record;
     }
     ew::Record support_record() thread { return imported_record(); }
-    bool fresh() const thread { return state.requested_slot == ep::fresh_slot; }
+    bool fresh() const thread {
+        return shade_role() == 1u || (shade_role() == 0u && state.requested_slot == ep::fresh_slot);
+    }
     bool selected_prefix() const thread {
         return !fresh() && config.contribution_replay == cw::prefix_replay;
     }

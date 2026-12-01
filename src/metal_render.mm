@@ -2339,6 +2339,7 @@ struct FrameWavefrontBuffers {
 struct FrameWavefrontPrograms {
     id<MTLComputePipelineState> reset = nil, initialize = nil, trace = nil, shade = nil;
     id<MTLComputePipelineState> direct_residual_shade = nil, direct_fresh_shade = nil;
+    id<MTLComputePipelineState> imported_shade = nil;
     id<MTLComputePipelineState> prepare_refill = nil, refill = nil, advance = nil;
     id<MTLComputePipelineState> admit_all_pixels = nil, finalize_admission = nil;
     id<MTLIntersectionFunctionTable> trace_table = nil, shade_table = nil;
@@ -3501,8 +3502,32 @@ struct FrameSession::Impl {
                     return error;
             }
         }
+        if (config.enhanced_shade_roles) {
+            bool capable = false;
+            for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary
+                     .allValues)
+                capable |= value.index == wavefront_wire::enhanced_shade_role_constant &&
+                           value.type == MTLDataTypeUInt;
+            if (!capable)
+                return "Selected shade kernel lacks Enhanced role specialization; rebuild metallib";
+            MTLFunctionConstantValues *imported_constants = [transport_constants copy];
+            if (imported_constants == nil)
+                return "Enhanced imported shade specialization constants allocation failed";
+            const std::uint32_t fresh_role = 1, imported_role = 2;
+            [transport_constants setConstantValue:&fresh_role
+                                             type:MTLDataTypeUInt
+                                          atIndex:wavefront_wire::enhanced_shade_role_constant];
+            [imported_constants setConstantValue:&imported_role
+                                            type:MTLDataTypeUInt
+                                         atIndex:wavefront_wire::enhanced_shade_role_constant];
+            wavefront->imported_shade =
+                metal::load_pipeline(r.device, library, shade_entry, error, intersection,
+                                     imported_constants, config.shade_max_threads);
+            if (wavefront->imported_shade == nil)
+                return error;
+        }
         wavefront->shade = metal::load_pipeline(r.device, library, shade_entry, error, intersection,
-                                                transport_constants);
+                                                transport_constants, config.shade_max_threads);
         if (wavefront->shade == nil)
             return error;
         if (config.fresh_direct_collector) {
@@ -3566,8 +3591,8 @@ struct FrameSession::Impl {
         for (auto pipeline :
              {wavefront->reset, wavefront->initialize, wavefront->trace, wavefront->shade,
               wavefront->direct_residual_shade, wavefront->direct_fresh_shade,
-              wavefront->prepare_refill, wavefront->refill, wavefront->advance,
-              wavefront->admit_all_pixels, wavefront->finalize_admission})
+              wavefront->imported_shade, wavefront->prepare_refill, wavefront->refill,
+              wavefront->advance, wavefront->admit_all_pixels, wavefront->finalize_admission})
             if (pipeline != nil && config.group_width > metal::group_width(r.device, pipeline))
                 return "Wavefront group width exceeds a pipeline or device limit";
         auto function =
@@ -5528,8 +5553,12 @@ struct FrameSession::Impl {
                              "wavefront.direct_residual_shade");
                     if (programs->direct_fresh_shade && area_leaf == 0)
                         full(programs->direct_fresh_shade, nil, "wavefront.direct_fresh_shade");
-                    else
-                        full(programs->shade, programs->shade_table, "wavefront.shade");
+                    else {
+                        const auto shade = programs->imported_shade && area_leaf != 0
+                                               ? programs->imported_shade
+                                               : programs->shade;
+                        full(shade, programs->shade_table, "wavefront.shade");
+                    }
                     generic(programs->prepare_refill, 1, false, "wavefront.prepare_refill");
                     generic(programs->refill, 0, true, "wavefront.refill");
                     generic(programs->advance, 1, false, "wavefront.advance");
@@ -6339,6 +6368,24 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
         result.diagnostic = "Invalid frame estimator";
         return result;
     }
+    if ((config.enhanced_shade_roles || config.shade_max_threads != 0) &&
+        (config.execution != FrameExecution::wavefront ||
+         config.estimator != FrameEstimator::area_replay ||
+         config.area_path_domain != FrameAreaPathDomain::enhanced ||
+         config.packet_layout != FramePacketLayout::packed || config.packet_events != 1 ||
+         config.selective_reuse != rypath_selective::Mode::full || config.fresh_direct_collector ||
+         config.compact_direct_residual)) {
+        result.diagnostic =
+            "Shade role/thread specialization requires packed one-event full-domain "
+            "Enhanced wavefront Area without compact direct continuation";
+        return result;
+    }
+    if (config.shade_max_threads &&
+        (config.shade_max_threads < config.group_width || config.shade_max_threads > 1024)) {
+        result.diagnostic =
+            "Shade compiler thread limit must cover group width and be at most 1024";
+        return result;
+    }
     if (config.fresh_direct_collector &&
         (!config.enhanced_direct_split || config.compact_direct_residual ||
          config.compact_enhanced_pairs)) {
@@ -6477,7 +6524,8 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
                                            const FrameConfig &b,
                                            const std::filesystem::path &library_path) {
     SharedSceneFrameSessions result;
-    // Leaf texture execution, caches/compaction and duplication are execution controls.
+    // Shade role/compiler controls, leaf textures, caches/compaction and duplication
+    // change execution only and may differ across this same-AS test bridge.
     // Motion additionally
     // changes temporal source-domain selection: only static identity contrasts
     // imply exact equality; moving contrasts require matched raw mean tests.
