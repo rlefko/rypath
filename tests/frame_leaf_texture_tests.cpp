@@ -234,6 +234,8 @@ std::uint64_t paired(const RenderScene &scene, FrameConfig config,
     oracle.force_generic_texture_graphs = true;
     oracle.exact_mutation_reuse = false;
     oracle.primary_hit_reuse = false;
+    oracle.enhanced_shade_roles = false;
+    oracle.shade_max_threads = 0;
     auto pair = FrameSessionTestAccess::build_shared_scene(scene, oracle, config, library);
     need(pair.status == GeometryStatus::success && pair.sessions[0] && pair.sessions[1],
          pair.diagnostic);
@@ -246,7 +248,7 @@ std::uint64_t paired(const RenderScene &scene, FrameConfig config,
     const auto effective_mutation_policy = config.mutation_policy == FrameMutationPolicy::automatic
                                                ? FrameMutationPolicy::legacy
                                                : config.mutation_policy;
-    std::uint64_t attempts = 0, accepts = 0, cached = 0;
+    std::uint64_t attempts = 0, accepts = 0, cached = 0, profiled_lens = 0, primary_hits = 0;
     for (const std::uint64_t index : {0ull, 1ull, 2ull, (1ull << 32) + 7}) {
         FrameInfo info[2];
         FrameCapture captures[2];
@@ -276,6 +278,19 @@ std::uint64_t paired(const RenderScene &scene, FrameConfig config,
         attempts += b.mutation_attempts;
         accepts += b.mutation_accepts;
         cached += b.mutation_cached_evaluations + b.primary_hit_counts[1];
+        if (config.profile_stages) {
+            need(a.path_work.complete && b.path_work.complete, "Incomplete work profile");
+            std::uint64_t lens = 0;
+            for (const auto &pass : b.path_work.passes) {
+                if (pass.kind != "mutation")
+                    continue;
+                need(pass.imports.available, "Missing profiled mutation partition");
+                lens += pass.imports.cached_mutations;
+            }
+            need(lens == b.mutation_cached_evaluations, "Cached owner missing from import profile");
+            profiled_lens += lens;
+            primary_hits += b.primary_hit_counts[1];
+        }
         if (config.primary_hit_reuse) {
             need(b.primary_hit_counts[1] <= b.primary_hit_counts[0],
                  "Reuse cannot exceed eligible primary events");
@@ -328,6 +343,8 @@ std::uint64_t paired(const RenderScene &scene, FrameConfig config,
                   << " law=" << frame_mutation_policy_name(effective_mutation_policy)
                   << " attempts=" << attempts << " accepts=" << accepts << '\n';
     }
+    if (config.exact_mutation_reuse && config.primary_hit_reuse && config.profile_stages)
+        need(profiled_lens && primary_hits, "Combined profile must exercise both exact shortcuts");
     return cached;
 }
 void gpu_controls(const std::filesystem::path &library, bool legacy) {
@@ -403,6 +420,14 @@ void primary_hit_controls() {
     dispersive.perspective_lens = PerspectiveLens{.1f, 4, {1, 0, 0}, {0, 1, 0}};
     need(paired(dispersive, c, {}) > 0,
          "Dispersive finite aperture must reuse geometric primary hits");
+    auto combined = c;
+    combined.exact_mutation_reuse = true;
+    combined.enhanced_shade_roles = true;
+    combined.compact_enhanced_pairs = true;
+    combined.profile_stages = true;
+    combined.shade_max_threads = 64;
+    need(paired(fixture(), combined, {}, false, true) > 0,
+         "Combined role, cache and import profile same-AS control");
     c.mutation_steps = 0;
     need(paired(fixture(), c, {}) == 0, "Zero mutation never reads primary cache");
     const auto masked = build_frame_session(leaves(false), c);

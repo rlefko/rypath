@@ -108,6 +108,17 @@ int main() try {
             counts.suffix_misses = UINT64_MAX;
         require(!set_frame_import_work(bad, "spatial", 0, counts, 12, false) && !bad.complete);
     }
+    FrameWorkDiagnostics mutation;
+    mutation.requested = true;
+    add_frame_work(mutation, "mutation", 0, 1, 9, 0, .1, 0, 0, true);
+    auto cached = categories;
+    cached.structural_nulls = 1;
+    cached.cached_mutations = 2;
+    require(set_frame_import_work(mutation, "mutation", 0, cached, 12, false));
+    FrameWorkDiagnostics wrong_pass;
+    wrong_pass.requested = true;
+    add_frame_work(wrong_pass, "spatial", 0, 1, 9, 0, .1, 0, 0, true);
+    require(!set_frame_import_work(wrong_pass, "spatial", 0, cached, 12, false));
     FrameWorkDiagnostics fresh;
     fresh.requested = true;
     add_frame_work(fresh, "fresh", 0, 1, 12, 0, .1, 0, 0, true);
