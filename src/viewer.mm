@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "area_wire.h"
 #include "camera_medium.hpp"
+#include "frame_qualification_identity.hpp"
 #include "image_output.hpp"
 #include "metal_execution.hpp"
 #include "metal_reconstruction_access.hpp"
@@ -857,6 +858,16 @@ class ViewerState {
              info.source.enhanced_temporal_reprojection ? "dual" : "off"},
             {"rypath.area.temporal_reprojection_used",
              info.source.enhanced_temporal_reprojection_used ? "true" : "false"},
+            {"rypath.frame.enhanced_shade_roles_requested",
+             options.enhanced_shade_roles ? "true" : "false"},
+            {"rypath.frame.exact_mutation_reuse_requested",
+             options.exact_mutation_reuse ? "true" : "false"},
+            {"rypath.frame.primary_hit_reuse_requested",
+             options.primary_hit_reuse ? "true" : "false"},
+            {"rypath.frame.mutation_cached_evaluations",
+             std::to_string(info.source.mutation_cached_evaluations)},
+            {"rypath.frame.primary_hit_cache_bytes",
+             std::to_string(info.source.primary_hit_cache_bytes)},
             {"rypath.frame.coating_proposal_requested",
              frame_coating_proposal_name(options.coating_proposal)},
             {"rypath.frame.coating_proposal",
@@ -996,7 +1007,8 @@ class ViewerState {
                              info.source.epoch, submitted_pose.camera_medium.value_or(no_medium),
                              vec(origin(submitted_pose)), basis(submitted_pose).forward,
                              basis(submitted_pose).up, info.source, info.history_reset, info.mode,
-                             info.gpu_time_valid ? std::optional{info.gpu_seconds} : std::nullopt});
+                             info.gpu_time_valid ? std::optional{info.gpu_seconds} : std::nullopt,
+                             true});
                     completed_times.push_back(Clock::now());
                     if (completed_times.size() > 32)
                         completed_times.pop_front();
@@ -1009,6 +1021,13 @@ class ViewerState {
                     return;
                 }
                 if (info.status == FrameStatus::complete) {
+                    std::string identity_diagnostic;
+                    if (!valid_frame_qualification_identity(viewer::frame_configuration(options),
+                                                            info, scene.max_depth,
+                                                            &identity_diagnostic)) {
+                        halt(identity_diagnostic);
+                        return;
+                    }
                     if (!reconstruction || !stream_mode || *stream_mode != pipeline_mode) {
                         auto built = build_reconstruction_stream(
                             *pending_raw,

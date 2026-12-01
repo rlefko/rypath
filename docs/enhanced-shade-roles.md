@@ -23,8 +23,11 @@ shade pipeline(s). Zero preserves the compiler default. Nonzero values must
 cover the requested dispatch group width and be at most 1024; Metal still
 validates device/pipeline limits. This is a compiler resource experiment and
 does not change the actual dispatch width. The benchmark JSON settings record
-both options. The native viewer and pipeline qualification CLI do not expose
-these experimental controls.
+both options. The native viewer exposes `--enhanced-shade-roles on|off`,
+`--exact-mutation-reuse on|off` and `--primary-hit-reuse on|off`, all off by
+default. It preserves native packed one-event execution and forwards these
+options into the actual `FrameConfig`. The compiler thread-limit option remains
+benchmark-only. The pipeline qualification CLI does not expose these controls.
 
 Build and focused controls:
 
@@ -60,3 +63,40 @@ build above passed, including MSL compilation. `cli.frame_benchmark` passed
 staged pre-commit checks passed. These are checks of this change; no historical
 performance evidence is reused as qualification. Production scene quality,
 production timing and independent compiler-limit screens remain unmeasured.
+
+## Native viewer admission and receipts
+
+The viewer rejects enabled options outside full-domain Enhanced Area. Shade roles
+retain canonical direct split but reject compact continuation/collector execution.
+Exact mutation and primary-hit reuse reject direct split; primary-hit reuse also
+rejects dual reprojection. Scene opacity/vacuum and shader capability requirements
+remain renderer session admission checks and fail visibly. Explicit `off` retains
+previously supported independent, chart, selective and reconstruction workloads.
+
+Completed raw frames pass the existing public frame qualification identity check
+before reconstruction or presentation, using the submitted configuration and actual
+frame metadata. Changing denoisers does not change this raw-frame identity check.
+The presentation report continues counting distinct source frames through drawable
+callbacks, with repeated/missing/unpresented observations accounted separately.
+
+Report-level `requested_enhanced_shade_roles`, `requested_exact_mutation_reuse`
+and `requested_primary_hit_reuse` record requests. Per-frame
+`qualification_identity_verified`, `mutation_cached_evaluations`,
+`primary_hit_cache_bytes`, `primary_hit_eligible`, `primary_hit_reused_queries`,
+`primary_hit_captures`, `primary_hit_physical_queries` and `enhanced_pair_compaction` report actual admitted execution/accounting.
+Zero cache hits are valid and do not mean the request was disabled. `FrameInfo`
+has no independent shade-role/exact-reuse enabled bit, so the viewer does not
+invent effective Boolean flags by copying the request. Capture metadata uses
+explicit `_requested` names and actual cache count/storage fields likewise.
+
+The viewer integration is execution plumbing; it changes no transport law,
+selection weights, accumulation or reconstruction algorithm. CPU option/report
+and public qualification identity tests cover the integration. Native presented
+frame trials are separate hardware validation; the viewer build alone establishes
+no presentation throughput or image parity result.
+
+Viewer integration validation on the `db2ac37` base: Release `rypath_viewer`,
+`rypath_viewer_options_tests` and `rypath_frame_qualification_identity_tests`
+build successfully. `ctest --preset release --no-tests=error -R
+'^(viewer.options|frame.qualification_identity)$'` passes both CPU tests. No new
+GPU or native presentation run is included in these integration checks.
