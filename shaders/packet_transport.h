@@ -13,6 +13,7 @@
 #include "../src/shading_normal_shared.h"
 #include "hero_scattering.h"
 #include "packet_scattering.h"
+#include "primary_hit_cache.h"
 
 namespace rypath_bdpt {
 namespace storage = rypath::packet_wire;
@@ -47,6 +48,7 @@ struct Resources {
     const device sobol::Tables *tables;
     instance_acceleration_structure scene;
     instance_acceleration_structure intersection_table;
+    rypath_primary_hit::Context primary_cache{};
 };
 inline device Vertex &path_vertex(device uchar *path, uint i) {
     return *reinterpret_cast<device Vertex *>(path + i * storage::vertex_bytes);

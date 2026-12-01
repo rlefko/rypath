@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Included after render.metal's scalar and packet definitions, never compiled separately.
+#include "../src/mutation_shared.h"
 #include "../src/wavefront_wire.h"
 #include "contribution_sink.h"
 #include "direct_fresh_sink.h"
@@ -83,6 +84,7 @@ struct WavefrontArguments {
     device wire::Point *direct_residual [[id(wf::direct_residual_id)]];
     device const uint *selective_mask [[id(wf::selective_mask_id)]];
     device wire::Point *independent_xyz [[id(wf::independent_xyz_id)]];
+    device rypath::primary_hit_wire::Entry *primary_hits [[id(wf::primary_hits_id)]];
 };
 inline void wavefront_fail(constant WavefrontArguments &a, uint failure) {
     atomic_fetch_or_explicit(&a.counters->failure, failure, memory_order_relaxed);
@@ -92,7 +94,11 @@ inline bool wavefront_failed(constant WavefrontArguments &a) {
 }
 inline bool wavefront_config_valid(constant WavefrontArguments &a) {
     const auto c = *a.config;
-    return c.fresh_direct_collector <= 1 &&
+    return c.primary_hit_enabled <= 1 && c.primary_hit_step <= 4 && c.primary_hit_policy <= 1 &&
+           c.primary_hit_reset <= 1 &&
+           (!c.primary_hit_enabled || (wavefront_enhanced() && c.packet_layout == 0 &&
+                                       c.packet_events == 1 && !c.mapped_evaluation)) &&
+           c.fresh_direct_collector <= 1 &&
            (!c.fresh_direct_collector ||
             (c.direct_split && !c.compact_direct_residual &&
              (!c.compact_enhanced_pairs || (c.selective_reuse && c.selective_fresh)))) &&
@@ -548,7 +554,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v32(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v33(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),
@@ -584,6 +590,9 @@ kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
                                    uint lane [[thread_position_in_grid]]) {
     if (lane < a.config->pixel_count)
         atomic_store_explicit(a.done + lane, 0u, memory_order_relaxed);
+    if (lane < a.config->pixel_count && a.config->primary_hit_enabled &&
+        a.config->primary_hit_reset)
+        a.primary_hits[lane].valid = 0;
     if (lane != 0)
         return;
     const bool valid = wavefront_config_valid(a);
@@ -597,6 +606,8 @@ kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
     atomic_store_explicit(&a.counters->completed, 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->null_completed, 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->cached_completed, 0u, memory_order_relaxed);
+    for (uint i = 0; i < 4; ++i)
+        atomic_store_explicit(a.counters->primary_hit_counts + i, 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->work_count, 0u, memory_order_relaxed);
     if (wavefront_queued_slots()) {
         atomic_store_explicit(&a.counters->queued_slots_lo, 0u, memory_order_relaxed);

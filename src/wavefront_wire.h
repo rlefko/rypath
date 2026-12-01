@@ -6,7 +6,7 @@ namespace rypath {
 namespace wavefront_wire {
 using Word = render_wire::Word;
 enum : Word {
-    contract = 32,
+    contract = 33,
     default_capacity = 65536,
     // Experimental explicit --capacity opt-in; default allocation remains unchanged.
     maximum_capacity = 131072,
@@ -59,7 +59,8 @@ enum Argument : Word {
     donors_id,
     direct_residual_id,
     selective_mask_id,
-    independent_xyz_id
+    independent_xyz_id,
+    primary_hits_id
 };
 struct Config {
     Word pixel_count, capacity, packet, model;
@@ -74,6 +75,8 @@ struct Config {
     Word compact_direct_residual = 0;
     Word fresh_direct_collector = 0;
     Word mutation_reuse = 0;
+    Word primary_hit_enabled = 0, primary_hit_step = 0, primary_hit_policy = 0,
+         primary_hit_reset = 0;
 };
 #if defined(__METAL_VERSION__)
 using Counter = metal::atomic_uint;
@@ -89,6 +92,7 @@ struct Counters {
     Counter work_count;
     Counter queued_slots_lo, queued_slots_hi;
     Counter cached_completed;
+    Counter primary_hit_counts[4];
 };
 struct DispatchArguments {
     Word x, y, z;
@@ -106,7 +110,7 @@ struct Contract {
     Word suffix_entry_bytes, donor_bytes;
     Word direct_fresh_state_bytes, direct_fresh_state_alignment;
 };
-static_assert(sizeof(Config) == 88 && sizeof(Counters) == 68 && sizeof(DispatchArguments) == 12 &&
+static_assert(sizeof(Config) == 104 && sizeof(Counters) == 84 && sizeof(DispatchArguments) == 12 &&
                   sizeof(Contract) == 120,
               "Wavefront host/shader ABI");
 static_assert(contribution_evaluation_id == 18 && contribution_state_id == 19,

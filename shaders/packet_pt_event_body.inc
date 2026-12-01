@@ -76,7 +76,11 @@
 #if RYPATH_PACKET_EVENT_PRETRACED
         auto hit = pretraced;
 #else
-        auto hit =
+        SurfaceHit hit{};
+        const bool primary_cached = rypath_primary_hit::enabled() && count == 1u && crossings == 0u &&
+                                    rypath_primary_hit::lookup(r.primary_cache, incoming, hit);
+        if (!primary_cached) {
+            hit =
             p.instance_count == 0 ? SurfaceHit{intersection_type::none, 0, 0, 0, 0, float2(0), true}
             : (native_triangle_hint_mode & 2u)
                 ? trace_packet_seeded_closest(incoming, r.scene, all_visible, r.intersection_table,
@@ -84,6 +88,9 @@
             : alpha_enabled
                 ? trace_masked_surface(incoming, r.scene, all_visible, r.alpha)
                 : trace_surface(closest, incoming, r.scene, all_visible, r.intersection_table);
+        }
+        if (rypath_primary_hit::enabled() && count == 1u && crossings == 0u && !primary_cached)
+            rypath_primary_hit::store(r.primary_cache, incoming, hit, p.instance_count != 0);
 #endif
         if (!hit.valid) {
             sample.status = wire::invalid_hit;

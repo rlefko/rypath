@@ -20,6 +20,7 @@
 #include "frame_wire.h"
 #include "metal_gpu_diagnostics.hpp"
 #include "native_hint_budget.hpp"
+#include "primary_hit_wire.h"
 #include "render_timings.hpp"
 #include "stochastic_spatial_shared.h"
 #include "wavefront_wire.h"
@@ -2323,7 +2324,7 @@ RenderSamplesResult MetalRenderScene::sample(const RenderRequest &request, Rende
 
 struct FrameWavefrontBuffers {
     id<MTLBuffer> config = nil, scalar_state = nil, packet_state = nil;
-    id<MTLBuffer> packet_hot = nil, packet_cold = nil, packet_hit = nil;
+    id<MTLBuffer> packet_hot = nil, packet_cold = nil, packet_hit = nil, primary_hits = nil;
     id<MTLBuffer> hero_state = nil, hero_cold = nil;
     id<MTLBuffer> contribution_evaluation = nil, contribution_state = nil;
     id<MTLBuffer> direct_residual = nil;
@@ -3229,7 +3230,7 @@ struct FrameSession::Impl {
             return error;
         wavefront = std::make_shared<FrameWavefrontPrograms>();
         auto handshake =
-            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v32", error);
+            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v33", error);
         if (handshake == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(wavefront_wire::Contract)
@@ -3347,6 +3348,16 @@ struct FrameSession::Impl {
                                           atIndex:shared_coating_contract::function_constant];
         // Automatic optimization never makes a previously valid old library fail.
         auto leaf_declaration = [library newFunctionWithName:shade_entry];
+        bool primary_capability = false;
+        for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
+            primary_capability |=
+                value.index == primary_hit_wire::function_constant && value.type == MTLDataTypeBool;
+        if (config.primary_hit_reuse && !primary_capability)
+            return "Selected shader lacks primary hit reuse capability";
+        if (primary_capability)
+            [transport_constants setConstantValue:&config.primary_hit_reuse
+                                             type:MTLDataTypeBool
+                                          atIndex:primary_hit_wire::function_constant];
         bool leaf_capability = false;
         for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
             leaf_capability |= value.index == wavefront_wire::leaf_texture_graphs_constant &&
@@ -3597,6 +3608,11 @@ struct FrameSession::Impl {
                      sizeof(wavefront_wire::Config) + sizeof(wavefront_wire::Counters) +
                      2 * sizeof(wavefront_wire::DispatchArguments) + 2 * argument_bytes +
                      r.graph_nodes.length + r.surface_transforms.length;
+        const auto primary_bytes =
+            config.primary_hit_reuse
+                ? std::uint64_t(config.width) * config.height * sizeof(primary_hit_wire::Entry)
+                : 16;
+        slot_bytes += primary_bytes;
         slot_bytes += cold_bytes + hit_bytes + 16; // Alternative layout sentinels/pools.
         slot_bytes += 32;                          // Inactive hero/packet pool sentinels.
         slot_bytes += 32; // Independent replay sentinel; Area replaces it with full replay input.
@@ -3618,9 +3634,10 @@ struct FrameSession::Impl {
         if (slot_bytes > (std::numeric_limits<std::uint64_t>::max() - cie.length) / 2)
             return "Wavefront slots byte count overflow";
         const std::uint64_t total = 2 * std::uint64_t(slot_bytes) + cie.length;
-        if (cold_bytes > r.device.maxBufferLength || hit_bytes > r.device.maxBufferLength ||
-            state_allocation > r.device.maxBufferLength || raw_bytes > r.device.maxBufferLength ||
-            done_bytes > r.device.maxBufferLength || work_list_bytes > r.device.maxBufferLength ||
+        if (primary_bytes > r.device.maxBufferLength || cold_bytes > r.device.maxBufferLength ||
+            hit_bytes > r.device.maxBufferLength || state_allocation > r.device.maxBufferLength ||
+            raw_bytes > r.device.maxBufferLength || done_bytes > r.device.maxBufferLength ||
+            work_list_bytes > r.device.maxBufferLength ||
             argument_bytes > r.device.maxBufferLength ||
             contribution_state_bytes > r.device.maxBufferLength ||
             total > std::min<std::uint64_t>(config.transient_byte_limit, 8ull << 30) ||
@@ -4354,6 +4371,8 @@ struct FrameSession::Impl {
                       config.packet_layout == FramePacketLayout::split_trace
                           ? std::size_t(config.capacity) * wavefront->contract.hit_bytes
                           : 16) ||
+            !allocate(b.primary_hits,
+                      config.primary_hit_reuse ? pixels * sizeof(primary_hit_wire::Entry) : 16) ||
             !allocate(b.replay, 32) || !allocate(b.contribution_evaluation, 16) ||
             !allocate(b.enhanced_records, 16) || !allocate(b.enhanced_evaluation, 16) ||
             !allocate(b.enhanced_suffix, 16) || !allocate(b.work_list, work_list_bytes) ||
@@ -4406,7 +4425,7 @@ struct FrameSession::Impl {
         for (unsigned variant = 0; variant < 2; ++variant) {
             auto encoder = wavefront->argument_encoder;
             [encoder setArgumentBuffer:b.arguments[variant] offset:0];
-            const std::array<id<MTLBuffer>, 28> resources{b.config,
+            const std::array<id<MTLBuffer>, 29> resources{b.config,
                                                           b.scalar_state,
                                                           b.packet_state,
                                                           b.queue[variant],
@@ -4433,7 +4452,8 @@ struct FrameSession::Impl {
                                                           b.donors,
                                                           b.direct_residual,
                                                           b.selective_mask,
-                                                          b.independent_xyz};
+                                                          b.independent_xyz,
+                                                          b.primary_hits};
             for (NSUInteger index = 0; index < resources.size(); ++index)
                 [encoder setBuffer:resources[index] offset:0 atIndex:index];
         }
@@ -4902,6 +4922,15 @@ struct FrameSession::Impl {
                 fail("GPU suffix cache counter accounting mismatch");
                 return;
             }
+            const auto &primary_counts = counters.primary_hit_counts;
+            if (primary_counts[1] > primary_counts[0] || primary_counts[3] != primary_counts[2] ||
+                std::uint64_t(primary_counts[1]) + primary_counts[2] > pixels ||
+                primary_counts[0] > std::uint64_t(primary_counts[1]) + primary_counts[2] ||
+                (!config.primary_hit_reuse && (primary_counts[0] || primary_counts[1] ||
+                                               primary_counts[2] || primary_counts[3]))) {
+                fail("GPU primary hit cache query accounting mismatch");
+                return;
+            }
             const bool selective_fresh = frame_selective_compact(config) && area_leaf == 0;
             const bool compact_pairs = frame_pair_compaction_enabled(config) || selective_fresh;
             if ((!compact_pairs && counters.work_count) ||
@@ -4983,6 +5012,8 @@ struct FrameSession::Impl {
                 if (!history)
                     frame->info.completed_samples = counters.completed;
                 if (counters.completed == pixels) {
+                    for (unsigned i = 0; i < 4; ++i)
+                        frame->info.primary_hit_counts[i] += counters.primary_hit_counts[i];
                     if (compact_pairs && !selective_fresh)
                         frame->info.compacted_null_evaluations += counters.null_completed;
                     if (selective_fresh) {
@@ -5100,7 +5131,7 @@ struct FrameSession::Impl {
                             b.hero_cold.length + b.contribution_state.length +
                             b.enhanced_records.length + b.enhanced_evaluation.length +
                             b.enhanced_suffix.length + b.work_list.length + b.donors.length +
-                            b.direct_residual.length;
+                            b.direct_residual.length + b.primary_hits.length;
                     }
                 }
                 const bool reverse = history && area_leaf == area_wire::temporal_reverse_config &&
@@ -5194,7 +5225,8 @@ struct FrameSession::Impl {
                                     b.work_list,
                                     b.direct_residual,
                                     b.selective_mask,
-                                    b.independent_xyz})
+                                    b.independent_xyz,
+                                    b.primary_hits})
                     use_resource(buffer, read_write);
                 use_resource(b.config, MTLResourceUsageRead);
                 use_resource(b.donors, MTLResourceUsageRead);
@@ -5423,6 +5455,16 @@ struct FrameSession::Impl {
                         config.exact_mutation_reuse &&
                         area_leaf >= area_wire::mutation_config_begin &&
                         area_leaf < area_wire::temporal_reverse_config;
+                    auto *primary_config = static_cast<wavefront_wire::Config *>(b.config.contents);
+                    primary_config->primary_hit_enabled = config.primary_hit_reuse;
+                    primary_config->primary_hit_step =
+                        config.primary_hit_reuse && area_leaf >= area_wire::mutation_config_begin &&
+                                area_leaf < area_wire::temporal_reverse_config
+                            ? area_leaf - area_wire::mutation_config_begin + 1u
+                            : 0u;
+                    primary_config->primary_hit_policy =
+                        config.mutation_policy == FrameMutationPolicy::spectral_refresh;
+                    primary_config->primary_hit_reset = area_leaf == 0;
                     generic(programs->reset, std::uint64_t(config.width) * config.height, false,
                             "wavefront.reset");
                     if (frame_pair_compaction_enabled(config) || selective_fresh) {
@@ -5764,6 +5806,8 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
                 : 0u;
         frame->info.enhanced_suffix_cache = frame_suffix_cache_enabled(c);
         frame->info.enhanced_pair_compaction = frame_pair_compaction_enabled(c);
+        frame->info.primary_hit_cache_bytes =
+            c.primary_hit_reuse ? 2ull * c.width * c.height * sizeof(primary_hit_wire::Entry) : 0;
         frame->info.stochastic_spatial_pairs = rypath_stochastic_spatial::enabled(c.spatial_mode);
         frame->info.spatial_mode = c.spatial_mode;
         frame->info.area_reuse = c.area_reuse;
@@ -6213,6 +6257,22 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
           config.area_path_domain != FrameAreaPathDomain::enhanced))) {
         result.diagnostic =
             "Enhanced history cap must be 1 through 20 and requires Enhanced Area replay";
+        return result;
+    }
+    if (config.primary_hit_reuse &&
+        (config.execution != FrameExecution::wavefront ||
+         config.estimator != FrameEstimator::area_replay ||
+         config.area_path_domain != FrameAreaPathDomain::enhanced ||
+         config.packet_layout != FramePacketLayout::packed || config.packet_events != 1 ||
+         config.intersection_profile != IntersectionProfile::native ||
+         config.area_reuse != FrameAreaReuse::full || config.enhanced_direct_split ||
+         config.enhanced_temporal_reprojection ||
+         config.selective_reuse != rypath_selective::Mode::full ||
+         !select_shadow_traversal(scene, scene.geometry, config.intersection_profile,
+                                  ShadowTraversal::query)
+              .eligible ||
+         !has_proven_vacuum_media(scene))) {
+        result.diagnostic = "Primary hit reuse requires opaque vacuum native packed Enhanced Area";
         return result;
     }
     if (config.exact_mutation_reuse &&

@@ -229,10 +229,11 @@ void proof_controls() {
 }
 std::uint64_t paired(const RenderScene &scene, FrameConfig config,
                      const std::filesystem::path &library, bool legacy = false,
-                     bool exact_mutations = false) {
+                     bool exact_mutations = false, bool moving = false) {
     auto oracle = config;
     oracle.force_generic_texture_graphs = true;
     oracle.exact_mutation_reuse = false;
+    oracle.primary_hit_reuse = false;
     auto pair = FrameSessionTestAccess::build_shared_scene(scene, oracle, config, library);
     need(pair.status == GeometryStatus::success && pair.sessions[0] && pair.sessions[1],
          pair.diagnostic);
@@ -250,7 +251,16 @@ std::uint64_t paired(const RenderScene &scene, FrameConfig config,
         FrameInfo info[2];
         FrameCapture captures[2];
         for (unsigned arm = 0; arm < 2; ++arm) {
-            auto r = pair.sessions[arm]->submit({.sample_index = index});
+            FrameRequest request{.sample_index = index};
+            if (moving) {
+                request.camera = FrameCamera{.camera = scene.camera,
+                                             .camera_medium = scene.camera_medium,
+                                             .raster_camera = scene.raster_camera,
+                                             .perspective_lens = scene.perspective_lens,
+                                             .texture_camera = scene.texture_camera};
+                request.camera->raster_camera->origin.x += .01f * float(index & 3u);
+            }
+            auto r = pair.sessions[arm]->submit(request);
             need(r.status == GeometryStatus::success && r.frame, r.diagnostic);
             info[arm] = r.frame->wait();
             need(info[arm].status == FrameStatus::complete, info[arm].diagnostic);
@@ -265,7 +275,16 @@ std::uint64_t paired(const RenderScene &scene, FrameConfig config,
                  "Actual mutation policy differs from requested/resolved law");
         attempts += b.mutation_attempts;
         accepts += b.mutation_accepts;
-        cached += b.mutation_cached_evaluations;
+        cached += b.mutation_cached_evaluations + b.primary_hit_counts[1];
+        if (config.primary_hit_reuse) {
+            need(b.primary_hit_counts[1] <= b.primary_hit_counts[0],
+                 "Reuse cannot exceed eligible primary events");
+            std::cout << "Primary reuse index=" << index << " eligible=" << b.primary_hit_counts[0]
+                      << " hits=" << b.primary_hit_counts[1]
+                      << " captures=" << b.primary_hit_counts[2]
+                      << " queries=" << b.primary_hit_counts[3]
+                      << " bytes=" << b.primary_hit_cache_bytes << std::endl;
+        }
         if (exact_mutations)
             std::cout << "Exact lens cache index=" << index
                       << " hits=" << b.mutation_cached_evaluations
@@ -294,7 +313,7 @@ std::uint64_t paired(const RenderScene &scene, FrameConfig config,
             const auto y =
                 FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], b.area_serial);
             selected_history(x, y);
-            if (exact_mutations)
+            if (exact_mutations || config.primary_hit_reuse)
                 need(x.temporal.size() == y.temporal.size() &&
                          std::memcmp(x.temporal.data(), y.temporal.data(),
                                      x.temporal.size() * sizeof(area_wire::Temporal)) == 0,
@@ -344,6 +363,58 @@ void gpu_controls(const std::filesystem::path &library, bool legacy) {
     c.enhanced_suffix_cache = false;
     paired(leaves(true), c, library);
     std::cout << "Leaf transport same-AS raw/history/accounting controls passed\n";
+}
+void primary_hit_controls() {
+    FrameConfig c;
+    c.width = 17;
+    c.height = 9;
+    c.seed = 61002;
+    c.capacity = 5;
+    c.quantum = 1;
+    c.estimator = FrameEstimator::area_replay;
+    c.area_path_domain = FrameAreaPathDomain::enhanced;
+    c.contribution_replay = FrameContributionReplay::prefix;
+    c.primary_hit_reuse = true;
+    c.area_stencil = FrameAreaStencil::paired_gaussian16;
+    c.spatial_mode = FrameSpatialMode::shared;
+    for (auto policy : {FrameMutationPolicy::legacy, FrameMutationPolicy::spectral_refresh}) {
+        c.mutation_policy = policy;
+        for (unsigned steps : {1u, 4u}) {
+            c.mutation_steps = steps;
+            need(paired(fixture(), c, {}) > 0, "Wavelength mutations must reuse primary queries");
+        }
+    }
+    need(paired(fixture(), c, {}, false, false, true) > 0,
+         "Moving camera primary reuse exact oracle");
+    auto dispersive = fixture();
+    dispersive.environment.fill(1.f);
+    auto &glass = dispersive.materials[0];
+    glass = SpectralMaterial{};
+    glass.kind = SpectralMaterialKind::constant;
+    glass.scattering = ScatteringKind::dielectric;
+    glass.eta.knots = {{360, 1.65f}, {500, 1.52f}, {830, 1.45f}};
+    glass.eta.extend_endpoints = true;
+    dispersive.instance_texture_frames.resize(1);
+    const auto &surface = dispersive.instance_surface_transforms[0];
+    need(prepare_texture_triangle_frames(dispersive.geometry.meshes[0], surface.shape,
+                                         surface.placement, dispersive.instance_texture_frames[0])
+             .empty(),
+         "Dielectric frames");
+    dispersive.perspective_lens = PerspectiveLens{.1f, 4, {1, 0, 0}, {0, 1, 0}};
+    need(paired(dispersive, c, {}) > 0,
+         "Dispersive finite aperture must reuse geometric primary hits");
+    c.mutation_steps = 0;
+    need(paired(fixture(), c, {}) == 0, "Zero mutation never reads primary cache");
+    const auto masked = build_frame_session(leaves(false), c);
+    need(masked.status != GeometryStatus::success &&
+             masked.diagnostic.find("Primary hit reuse requires") != std::string::npos,
+         "Alpha scene must fail the opaque proof before GPU submission");
+    auto medium = fixture();
+    medium.media.emplace_back();
+    medium.camera_medium = 0;
+    const auto volume = build_frame_session(medium, c);
+    need(volume.status != GeometryStatus::success,
+         "Assigned camera medium must reject primary hit reuse");
 }
 void exact_mutation_controls() {
     FrameConfig c;
@@ -408,9 +479,10 @@ int main(int argc, char **argv) try {
     if (argc == 2 && std::string_view(argv[1]) == "--proof-only")
         return 0;
     const bool legacy = argc == 3 && std::string_view(argv[1]) == "--legacy-library";
+    const bool primary_hits = argc == 2 && std::string_view(argv[1]) == "--primary-hits";
     const bool exact_mutations = argc == 2 && std::string_view(argv[1]) == "--exact-mutations";
     const bool mutations = argc == 2 && std::string_view(argv[1]) == "--mutations";
-    need(argc == 1 || legacy || mutations || exact_mutations,
+    need(argc == 1 || legacy || mutations || exact_mutations || primary_hits,
          "Only --proof-only, --mutations or --legacy-library PATH is accepted");
     const auto device = query_metal_device();
 #ifdef RYPATH_ALLOW_NO_METAL_DEVICE
@@ -423,6 +495,10 @@ int main(int argc, char **argv) try {
         return 77;
 #endif
     need(device.device.compute_ray_tracing, "Compute ray tracing unavailable");
+    if (primary_hits) {
+        primary_hit_controls();
+        return 0;
+    }
     if (exact_mutations) {
         exact_mutation_controls();
         return 0;

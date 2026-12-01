@@ -68,6 +68,7 @@ struct Options {
     bool demo = false, profile_stages = false;
     bool cache_temporal_evaluations = true;
     bool exact_mutation_reuse = false;
+    bool primary_hit_reuse = false;
     bool enhanced_suffix_cache = true;
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
@@ -195,6 +196,7 @@ const char *usage =
     "auto|adjacent|reciprocal16|paired-gaussian16\n"
     "  [--area-duplication off|initial-seed|initial-atom|current (diagnostic only; default: off)]\n"
     "  [--mutations 0|1|2|4 (default: 1)]\n"
+    "  [--primary-hit-reuse on|off (opaque vacuum wavelength mutations)]\n"
     "  [--exact-mutation-reuse on|off (generic pinhole lens; enables compact admission)]\n"
     "  [--area-temporal-cache on|off (exact memoization; default: on)]\n"
     "  [--area-direct-continuation canonical|compact|collector (experimental; default: "
@@ -393,6 +395,10 @@ std::string parse(int argc, char **argv, Options &o) {
                 o.area_output = rypath::FrameAreaOutput::conditional_mean;
             else
                 return "area output must be selected or conditional-mean";
+        } else if (key == "--primary-hit-reuse") {
+            if (value != "on" && value != "off")
+                return "primary hit reuse must be on or off";
+            o.primary_hit_reuse = value == "on";
         } else if (key == "--exact-mutation-reuse") {
             if (value != "on" && value != "off")
                 return "exact mutation reuse must be on or off";
@@ -607,6 +613,13 @@ std::string parse(int argc, char **argv, Options &o) {
             o.spectral_transport == rypath::SpectralTransportSelection::packet)
             return "contribution path domain requires a PBRT scene with effective hero transport";
     }
+    if (o.primary_hit_reuse &&
+        (o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.area_reuse != rypath::FrameAreaReuse::full || o.enhanced_direct_split ||
+         o.enhanced_temporal_reprojection || o.selective_reuse != rypath_selective::Mode::full ||
+         o.intersection_profile != rypath::IntersectionProfile::native))
+        return "primary hit reuse requires opaque vacuum native packed Enhanced Area";
     if (o.exact_mutation_reuse &&
         (o.estimator != rypath::FrameEstimator::area_replay ||
          o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
@@ -1006,6 +1019,8 @@ struct Observation : rypath::FrameStatisticsSample {
     std::uint64_t compacted_null_evaluations = 0;
     std::array<std::uint64_t, 3> enhanced_suffix_hits{};
     std::uint64_t enhanced_suffix_misses = 0;
+    std::array<std::uint64_t, 4> primary_hit_counts{};
+    std::uint64_t primary_hit_cache_bytes = 0;
     rypath::FrameMutationPolicy mutation_policy = rypath::FrameMutationPolicy::legacy;
     rypath::FrameAreaStencil area_stencil = rypath::FrameAreaStencil::adjacent;
     rypath::FrameAreaAtlasInfo paired_atlas{};
@@ -1397,6 +1412,7 @@ struct Report {
             << ",\"area_temporal_reuse\":"
             << temporal_cap_value(options.history_cap_policy, options.estimator, options.area_reuse,
                                   options.enhanced_history_cap)
+            << ",\"primary_hit_reuse\":" << (options.primary_hit_reuse ? "true" : "false")
             << ",\"exact_mutation_reuse\":" << (options.exact_mutation_reuse ? "true" : "false")
             << ",\"mutation_steps\":" << options.mutation_steps << ",\"effective_mutation_steps\":"
             << (options.estimator == rypath::FrameEstimator::area_replay ? options.mutation_steps
@@ -1714,6 +1730,11 @@ struct Report {
                 << (f.temporal_evaluation_cache_used ? "true" : "false")
                 << ",\"completed_evaluations\":" << f.completed_evaluations
                 << ",\"analytic_null_evaluations\":" << f.analytic_null_evaluations
+                << ",\"primary_hit_eligible\":" << f.primary_hit_counts[0]
+                << ",\"primary_hit_reused_queries\":" << f.primary_hit_counts[1]
+                << ",\"primary_hit_captures\":" << f.primary_hit_counts[2]
+                << ",\"primary_hit_physical_queries\":" << f.primary_hit_counts[3]
+                << ",\"primary_hit_cache_bytes\":" << f.primary_hit_cache_bytes
                 << ",\"mutation_cached_evaluations\":" << f.mutation_cached_evaluations
                 << ",\"cached_evaluations\":" << f.cached_evaluations
                 << ",\"logical_evaluations\":" << f.logical_evaluations
@@ -1871,6 +1892,12 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.frame.cached_evaluations", std::to_string(info.source.cached_evaluations)},
         {"rypath.frame.mutation_cached_evaluations",
          std::to_string(info.source.mutation_cached_evaluations)},
+        {"rypath.frame.primary_hit_reused_queries",
+         std::to_string(info.source.primary_hit_counts[1])},
+        {"rypath.frame.primary_hit_eligible", std::to_string(info.source.primary_hit_counts[0])},
+        {"rypath.frame.primary_hit_captures", std::to_string(info.source.primary_hit_counts[2])},
+        {"rypath.frame.primary_hit_cache_bytes",
+         std::to_string(info.source.primary_hit_cache_bytes)},
         {"rypath.frame.logical_evaluations", std::to_string(info.source.logical_evaluations)},
         {"rypath.frame.sample", std::to_string(info.source.sample_index)},
         {"rypath.frame.film_sampling",
@@ -1939,6 +1966,7 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
         {"rypath.area.temporal_reuse",
          temporal_cap_value(options.history_cap_policy, options.estimator, options.area_reuse,
                             options.enhanced_history_cap, false)},
+        {"rypath.area.primary_hit_reuse", options.primary_hit_reuse ? "true" : "false"},
         {"rypath.area.exact_mutation_reuse", options.exact_mutation_reuse ? "true" : "false"},
         {"rypath.area.mutations",
          std::to_string(options.estimator == rypath::FrameEstimator::area_replay
@@ -2167,6 +2195,7 @@ int run(const Options &options) {
         config.area_output = options.area_output;
         config.cache_temporal_evaluations = options.cache_temporal_evaluations;
         config.exact_mutation_reuse = options.exact_mutation_reuse;
+        config.primary_hit_reuse = options.primary_hit_reuse;
         config.enhanced_history_cap = options.enhanced_history_cap;
         config.history_cap_policy = options.history_cap_policy;
         config.enhanced_suffix_cache = options.enhanced_suffix_cache;
@@ -2508,6 +2537,8 @@ int run(const Options &options) {
                     observation.completed_evaluations = info.completed_evaluations;
                     observation.cached_evaluations = info.cached_evaluations;
                     observation.mutation_cached_evaluations = info.mutation_cached_evaluations;
+                    observation.primary_hit_counts = info.primary_hit_counts;
+                    observation.primary_hit_cache_bytes = info.primary_hit_cache_bytes;
                     observation.analytic_null_evaluations = info.analytic_null_evaluations;
                     observation.logical_evaluations = info.logical_evaluations;
                     observation.temporal_evaluation_cache_used =
@@ -2767,6 +2798,17 @@ int run(const Options &options) {
                     {"rypath.area.history_used", frame_info.history_used ? "true" : "false"},
                     {"rypath.area.temporal_cache_requested",
                      options.cache_temporal_evaluations ? "true" : "false"},
+                    {"rypath.area.primary_hit_reuse", options.primary_hit_reuse ? "true" : "false"},
+                    {"rypath.area.exact_mutation_reuse",
+                     options.exact_mutation_reuse ? "true" : "false"},
+                    {"rypath.frame.primary_hit_reused_queries",
+                     std::to_string(frame_info.primary_hit_counts[1])},
+                    {"rypath.frame.primary_hit_eligible",
+                     std::to_string(frame_info.primary_hit_counts[0])},
+                    {"rypath.frame.primary_hit_captures",
+                     std::to_string(frame_info.primary_hit_counts[2])},
+                    {"rypath.frame.primary_hit_cache_bytes",
+                     std::to_string(frame_info.primary_hit_cache_bytes)},
                     {"rypath.area.temporal_cache_enabled",
                      options.cache_temporal_evaluations ? "true" : "false"},
                     {"rypath.area.temporal_cache_used",

@@ -128,6 +128,7 @@ for option, values in (
     ("--area-contribution-replay", ("invalid", "Full", "0")),
     ("--area-temporal-cache", ("invalid", "On", "0")),
     ("--exact-mutation-reuse", ("invalid", "On", "0")),
+    ("--primary-hit-reuse", ("invalid", "On", "0")),
     ("--area-suffix-cache", ("invalid", "On", "0")),
     ("--area-pair-compaction", ("invalid", "On", "0")),
     ("--area-temporal-reprojection", ("invalid", "Dual", "on", "0")),

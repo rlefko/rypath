@@ -4,6 +4,7 @@
 #include "area_pair_atlas_shared.h"
 #include "area_stencil_shared.h"
 #include "frame_session.hpp"
+#include "primary_hit_wire.h"
 #include "stochastic_spatial_shared.h"
 #include <algorithm>
 #include <limits>
@@ -159,6 +160,15 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
                          valid_area_evaluation_accounting(
                              n, f.history_used, mutations, f.temporal_evaluation_cache_used,
                              f.completed_evaluations, f.cached_evaluations, f.logical_evaluations);
+    if ((c.primary_hit_reuse &&
+         (!enhanced || !wavefront ||
+          f.primary_hit_cache_bytes != 2 * n * sizeof(primary_hit_wire::Entry))) ||
+        f.primary_hit_counts[1] + f.primary_hit_counts[2] > f.completed_evaluations ||
+        f.primary_hit_counts[1] > f.primary_hit_counts[0] ||
+        f.primary_hit_counts[2] != f.primary_hit_counts[3] ||
+        (!c.primary_hit_reuse &&
+         (f.primary_hit_counts != std::array<std::uint64_t, 4>{} || f.primary_hit_cache_bytes)))
+        return fail("Qualification primary-hit reuse accounting mismatch");
     if ((f.mutation_cached_evaluations && !c.exact_mutation_reuse) || !accounting ||
         f.fresh_candidates != n || f.mutation_attempts != n * mutations ||
         f.mutation_accepts > f.mutation_attempts)

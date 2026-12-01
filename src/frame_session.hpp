@@ -235,6 +235,7 @@ struct FrameConfig {
     bool cache_temporal_evaluations = true;
     // Experimental latent-lens reuse for generic Enhanced atoms; enables compact admission.
     bool exact_mutation_reuse = false;
+    bool primary_hit_reuse = false; // Experimental opaque/vacuum wavelength-mutation closest hit.
     // Upper limit on prior-frame confidence. Duplication-based reduction is biased.
     std::uint32_t enhanced_history_cap = 20;
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
@@ -334,6 +335,8 @@ struct FrameInfo {
     bool history_used = false;
     bool temporal_evaluation_cache_used = false;
     std::uint64_t mutation_cached_evaluations = 0;
+    std::array<std::uint64_t, 4> primary_hit_counts{};
+    std::uint64_t primary_hit_cache_bytes = 0;
     std::uint32_t enhanced_history_cap = 0; // Maximum, zero without Enhanced temporal reuse.
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     bool enhanced_suffix_cache = false;
