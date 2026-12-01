@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Included after render.metal's scalar and packet definitions, never compiled separately.
+#include "../src/spatial_import_shared.h"
 #include "../src/wavefront_wire.h"
 #include "contribution_sink.h"
 #include "direct_fresh_sink.h"
@@ -27,6 +28,13 @@ inline bool wavefront_selective() {
                                                                     : false;
 }
 constant bool rypath_wavefront_queued_slots [[function_constant(wf::queued_slots_constant)]];
+constant bool rypath_wavefront_import_categories
+    [[function_constant(wf::import_categories_constant)]];
+inline bool wavefront_import_categories() {
+    return is_function_constant_defined(rypath_wavefront_import_categories)
+               ? rypath_wavefront_import_categories
+               : false;
+}
 inline bool wavefront_queued_slots() {
     return is_function_constant_defined(rypath_wavefront_queued_slots)
                ? rypath_wavefront_queued_slots
@@ -488,6 +496,25 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
                 return;
             }
         }
+        if (wavefront_import_categories() &&
+            request.requested_slot != rypath_enhanced_path::fresh_slot &&
+            request.requested_slot != rypath::contribution_wire::enhanced_null_slot) {
+            if (!rypath::enhanced_wire::valid(owned.source, a.config->pixel_count)) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
+            const auto record =
+                a.enhanced_records[ulong(owned.source.bank) * a.config->pixel_count +
+                                   owned.source.pixel];
+            const auto category = rypath_spatial_import::classify(record, request.requested_slot,
+                                                                  a.config->contribution_depth);
+            if (category >= rypath_spatial_import::category_count) {
+                wavefront_fail(a, wf::invalid_sample);
+                return;
+            }
+            atomic_fetch_add_explicit(&a.counters->import_categories[category], 1u,
+                                      memory_order_relaxed);
+        }
         wavefront_clear_owned_suffix(a, pixel, request, owned);
         if (request.requested_slot == rypath::contribution_wire::enhanced_null_slot)
             return; // Queued owner, completed by shade without reading ray/BSDF storage.
@@ -538,7 +565,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
 }
 // Version the entry when its output grows: an older host must fail function
 // lookup before binding its shorter contract buffer to this kernel.
-kernel void rypath_wavefront_contract_v31(device wf::Contract *out [[buffer(0)]]) {
+kernel void rypath_wavefront_contract_v32(device wf::Contract *out [[buffer(0)]]) {
     *out = {wf::contract,
             sizeof(rypath_scalar::ScalarState),
             alignof(rypath_scalar::ScalarState),
@@ -594,6 +621,8 @@ kernel void rypath_wavefront_reset(constant WavefrontArguments &a [[buffer(1)]],
     for (uint k = 0; k < 3; ++k)
         atomic_store_explicit(&a.counters->suffix_hits[k], 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->suffix_misses, 0u, memory_order_relaxed);
+    for (uint k = 0; k < 3; ++k)
+        atomic_store_explicit(&a.counters->import_categories[k], 0u, memory_order_relaxed);
     atomic_store_explicit(&a.counters->failure, valid ? 0u : wf::invalid_config,
                           memory_order_relaxed);
     atomic_store_explicit(&a.counters->rounds, 0u, memory_order_relaxed);

@@ -79,6 +79,40 @@ int main() try {
             exact.passes[1].packet_step_invocations == 0);
     add_frame_work(exact, "fresh", 0, 8, 1, 0, .1, 0, 0, true, 1);
     require(!exact.complete && exact.status == "invalid: packet step invocation overflow");
+    FrameWorkDiagnostics imports;
+    imports.requested = true;
+    add_frame_work(imports, "spatial", 0, 1, 9, 0, .1, 0, 0, true);
+    FrameImportWork categories{.available = true,
+                               .structural_nulls = 3,
+                               .categories = {2, 3, 4},
+                               .suffix_hits = {1, 1, 0},
+                               .suffix_misses = 1};
+    require(set_frame_import_work(imports, "spatial", 0, categories, 12, false));
+    require(imports.complete && imports.passes[0].imports.categories == categories.categories);
+    require(!set_frame_import_work(imports, "spatial", 0, categories, 12, false));
+    require(!imports.complete); // Duplicate complete-leaf publication is invalid.
+    for (unsigned invalid = 0; invalid < 5; ++invalid) {
+        FrameWorkDiagnostics bad;
+        bad.requested = true;
+        add_frame_work(bad, "spatial", 0, 1, 9, 0, .1, 0, 0, true);
+        auto counts = categories;
+        if (invalid == 0)
+            counts.categories[0] = UINT64_MAX;
+        else if (invalid == 1)
+            counts.structural_nulls = 13;
+        else if (invalid == 2)
+            counts.suffix_hits[0] = 4;
+        else if (invalid == 3)
+            counts.categories[0] = 1;
+        else
+            counts.suffix_misses = UINT64_MAX;
+        require(!set_frame_import_work(bad, "spatial", 0, counts, 12, false) && !bad.complete);
+    }
+    FrameWorkDiagnostics fresh;
+    fresh.requested = true;
+    add_frame_work(fresh, "fresh", 0, 1, 12, 0, .1, 0, 0, true);
+    require(set_frame_import_work(fresh, "fresh", 0, {.available = true}, 12, true));
+    require(fresh.passes[0].imports.available && fresh.complete);
     std::cout << "GPU stage diagnostics checks passed\n";
 } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

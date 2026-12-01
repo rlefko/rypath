@@ -3229,7 +3229,7 @@ struct FrameSession::Impl {
             return error;
         wavefront = std::make_shared<FrameWavefrontPrograms>();
         auto handshake =
-            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v31", error);
+            metal::load_pipeline(r.device, library, @"rypath_wavefront_contract_v32", error);
         if (handshake == nil)
             return error;
         auto check = [r.device newBufferWithLength:sizeof(wavefront_wire::Contract)
@@ -3442,6 +3442,10 @@ struct FrameSession::Impl {
         [count_constants setConstantValue:&count_slots
                                      type:MTLDataTypeBool
                                   atIndex:wavefront_wire::queued_slots_constant];
+        const bool count_imports = count_slots && enhanced && !selective;
+        [count_constants setConstantValue:&count_imports
+                                     type:MTLDataTypeBool
+                                  atIndex:wavefront_wire::import_categories_constant];
         const auto load_count = [&](NSString *name) {
             return metal::load_pipeline(r.device, library, name, error, nil, count_constants);
         };
@@ -3456,13 +3460,13 @@ struct FrameSession::Impl {
             if (wavefront->finalize_admission == nil)
                 return error;
         }
-        wavefront->initialize = load(@"rypath_wavefront_initialize");
+        wavefront->initialize = load_count(@"rypath_wavefront_initialize");
         if (wavefront->initialize == nil)
             return error;
         wavefront->prepare_refill = load_count(@"rypath_wavefront_prepare_refill");
         if (wavefront->prepare_refill == nil)
             return error;
-        wavefront->refill = load(@"rypath_wavefront_refill");
+        wavefront->refill = load_count(@"rypath_wavefront_refill");
         if (wavefront->refill == nil)
             return error;
         wavefront->advance = load(@"rypath_wavefront_advance");
@@ -4595,7 +4599,8 @@ struct FrameSession::Impl {
         double previous_gpu_end = 0, last_encode_seconds = 0;
 
         void record_work(id<MTLCommandBuffer> command, std::uint64_t completed,
-                         std::uint32_t active, std::uint64_t packet_step_invocations = 0) {
+                         std::uint32_t active, std::uint64_t packet_step_invocations = 0,
+                         const wavefront_wire::Counters *imports = nullptr) {
             if (!config.profile_stages)
                 return;
             const char *kind = !history ? "independent" : "fresh";
@@ -4628,6 +4633,20 @@ struct FrameSession::Impl {
             add_frame_work(frame->info.path_work, kind, index, area_finalizing ? 0 : config.quantum,
                            completed, active, end - begin, gap, last_encode_seconds, valid,
                            packet_step_invocations);
+            if (imports && history && config.area_path_domain == FrameAreaPathDomain::enhanced &&
+                frame->info.path_work.packet_step_invocations_supported &&
+                config.selective_reuse == rypath_selective::Mode::full) {
+                FrameImportWork counts;
+                counts.available = true;
+                counts.structural_nulls = imports->null_completed;
+                for (unsigned k = 0; k < 3; ++k) {
+                    counts.categories[k] = imports->import_categories[k];
+                    counts.suffix_hits[k] = imports->suffix_hits[k];
+                }
+                counts.suffix_misses = imports->suffix_misses;
+                set_frame_import_work(frame->info.path_work, kind, index, counts,
+                                      std::uint64_t(config.width) * config.height, area_leaf == 0);
+            }
         }
 
         bool area_failed() const {
@@ -4900,6 +4919,23 @@ struct FrameSession::Impl {
                 fail("GPU suffix cache counter accounting mismatch");
                 return;
             }
+            const bool import_diagnostics =
+                config.profile_stages && history &&
+                config.area_path_domain == FrameAreaPathDomain::enhanced &&
+                config.selective_reuse == rypath_selective::Mode::full &&
+                config.packet_layout == FramePacketLayout::packed && config.packet_events == 1;
+            const std::uint64_t import_total = std::uint64_t(counters.import_categories[0]) +
+                                               counters.import_categories[1] +
+                                               counters.import_categories[2];
+            if ((!import_diagnostics && import_total) ||
+                (import_diagnostics &&
+                 (import_total > pixels || suffix_attempts > counters.import_categories[2] ||
+                  (counters.completed == pixels &&
+                   (area_leaf == 0 ? import_total != 0
+                                   : import_total + counters.null_completed != pixels))))) {
+                fail("GPU Enhanced import category partition mismatch");
+                return;
+            }
             const bool selective_fresh = frame_selective_compact(config) && area_leaf == 0;
             const bool compact_pairs = frame_pair_compaction_enabled(config) || selective_fresh;
             if ((!compact_pairs && counters.work_count) ||
@@ -4949,7 +4985,8 @@ struct FrameSession::Impl {
             record_work(command,
                         (counters.completed - leaf_completed) -
                             (counters.null_completed - leaf_null_completed),
-                        counters.current, packet_step_delta);
+                        counters.current, packet_step_delta,
+                        counters.completed == pixels ? &counters : nullptr);
             {
                 std::lock_guard lock(frame->info_mutex);
                 frame->info.completed_evaluations +=
