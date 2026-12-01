@@ -78,11 +78,11 @@ void finite_oracle() {
         long double row = 0;
         for (unsigned y = 0; y < count; ++y) {
             row += q[x][y];
-            if (!q[x][y])
+            if (q[x][y] == 0)
                 continue;
             const auto p = prepare(q, x, y);
             const long double a = acceptance(p);
-            if (!q[y][x]) {
+            if (q[y][x] == 0) {
                 need(a == 0, "One-way local proposal rejects without retry");
                 continue;
             }
@@ -134,15 +134,15 @@ void finite_oracle() {
         for (const auto &node : nodes) {
             long double rejection = 0;
             for (unsigned y = 0; y < count; ++y) {
-                if (!q[node.state][y])
+                if (q[node.state][y] == 0)
                     continue;
                 const auto p = prepare(q, node.state, y, real(node.weight));
                 const long double a = acceptance(p);
-                if (a)
+                if (a != 0)
                     next.push_back({y, node.probability * q[node.state][y] * a, p.accepted_weight});
                 rejection += q[node.state][y] * (1 - a);
             }
-            if (rejection)
+            if (rejection != 0)
                 next.push_back({node.state, node.probability * rejection, node.weight});
         }
         nodes = std::move(next);
@@ -153,20 +153,20 @@ void finite_oracle() {
     for (unsigned y = 0; y < count; ++y) {
         long double raw = 0;
         for (unsigned x = 0; x < count; ++x) {
-            if (!q[x][y])
+            if (q[x][y] == 0)
                 continue;
             const auto p = prepare(q, x, y);
             raw += mass(x) * q[x][y] * acceptance(p);
             if (x == y)
                 for (unsigned z = 0; z < count; ++z)
-                    if (q[x][z])
+                    if (q[x][z] != 0)
                         raw += mass(x) * q[x][z] * (1 - acceptance(prepare(q, x, z)));
         }
         // Test pair flow directly for malformed models; rejection cannot repair
         // a mismatch between opposite accepted weighted flows.
         missing_weight_error = std::max(missing_weight_error, std::abs(raw - mass(y)));
         for (unsigned x = 0; x < count; ++x) {
-            if (!q[x][y] || !q[y][x] || pivot(x) != pivot(y))
+            if (q[x][y] == 0 || q[y][x] == 0 || pivot(x) != pivot(y))
                 continue;
             const auto bad = prepare(wrong_q, x, y);
             const auto reverse = prepare(wrong_q, y, x);
@@ -180,7 +180,7 @@ void finite_oracle() {
     // deliberately keep a pivot fixed).
     for (unsigned x = 0; x < count; ++x)
         for (unsigned y = 0; y < count; ++y)
-            if (q[x][y] && q[y][x]) {
+            if (q[x][y] != 0 && q[y][x] != 0) {
                 const auto a = local::prepare({number(1), number(target(x)), number(target(y)),
                                                number(q[x][y]), number(q[y][x])});
                 const auto b = local::prepare({number(1), number(target(y)), number(target(x)),
