@@ -814,30 +814,46 @@ void lifetime() {
     auto config = configuration(FrameExecution::wavefront);
     config.capacity = 1;
     config.quantum = 1;
-    auto built = build_frame_session(scene, config);
-    require(built.status == GeometryStatus::success && built.session, built.diagnostic);
-    auto first = submit(*built.session);
-    auto second = submit(*built.session, sample_index + 1);
-    const auto busy = built.session->submit({.sample_index = sample_index + 2});
-    require(busy.busy && !busy.frame, "Both retained slots must reject a third frame");
-    const auto expected = capture(*first, config, true);
-    require(built.session->submit({}).busy, "Completion cannot release a retained frame slot");
-    built.session.reset(); // Retained frames and any continuations own their resources.
-    compare(first->capture(), expected, "Retained frame after session destruction");
-    const auto second_info = second->wait();
-    require(second_info.status == FrameStatus::complete &&
-                second_info.sample_index == sample_index + 1 &&
-                second_info.completed_samples == std::uint64_t(config.width) * config.height,
-            "Retained continuation must finish after session destruction");
-    require(second->capture().status == GeometryStatus::success, "Second retained capture");
-    Frame moved(std::move(*first));
-    require(first->wait().status == FrameStatus::failed, "Moved-from frame must fail visibly");
-    compare(moved.capture(), expected, "Moved retained frame");
+    {
+        auto built = build_frame_session(scene, config);
+        require(built.status == GeometryStatus::success && built.session, built.diagnostic);
+        auto first = submit(*built.session);
+        auto second = submit(*built.session, sample_index + 1);
+        const auto busy = built.session->submit({.sample_index = sample_index + 2});
+        require(busy.busy && !busy.frame, "Both retained slots must reject a third frame");
+        const auto expected = capture(*first, config, true);
+        require(built.session->submit({}).busy, "Completion cannot release a retained frame slot");
+        built.session.reset(); // Retained frames and any continuations own their resources.
+        compare(first->capture(), expected, "Retained frame after session destruction");
+        const auto second_info = second->wait();
+        require(second_info.status == FrameStatus::complete &&
+                    second_info.sample_index == sample_index + 1 &&
+                    second_info.completed_samples == std::uint64_t(config.width) * config.height,
+                "Retained continuation must finish after session destruction");
+        require(second->capture().status == GeometryStatus::success, "Second retained capture");
+        Frame moved(std::move(*first));
+        require(first->wait().status == FrameStatus::failed, "Moved-from frame must fail visibly");
+        compare(moved.capture(), expected, "Moved retained frame");
+    }
 
-    auto pending = build_frame_session(scene, config);
-    require(pending.status == GeometryStatus::success && pending.session, pending.diagnostic);
-    auto orphan = submit(*pending.session);
-    pending.session.reset(); // No preceding wait or capture may supply the lifetime ordering.
+    // Compare immediate destruction on one immutable native AS: independently
+    // built native structures need not resolve shared-edge hits identically.
+    auto pair = FrameSessionTestAccess::build_shared_scene(scene, config, config);
+    require(pair.status == GeometryStatus::success && pair.shared_renderer && pair.sessions[0] &&
+                pair.sessions[1] && pair.sessions[0].get() != pair.sessions[1].get(),
+            pair.diagnostic.empty() ? "Independent lifetime sessions must share the renderer"
+                                    : pair.diagnostic);
+    FrameCapture expected;
+    {
+        auto control = std::move(pair.sessions[0]);
+        auto reference = submit(*control);
+        expected = capture(*reference, config, true);
+    }
+    // All earlier sessions and frames are gone before submission: only the
+    // orphan frame/continuation may retain the renderer after reset.
+    auto pending = std::move(pair.sessions[1]);
+    auto orphan = submit(*pending);
+    pending.reset(); // No preceding wait or capture may supply the lifetime ordering.
     compare(capture(*orphan, config, true), expected, "Immediate session destruction");
 }
 void invalid_and_async_failure() {
