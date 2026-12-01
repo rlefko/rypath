@@ -559,6 +559,25 @@ with tempfile.TemporaryDirectory() as directory:
         atlas_settings = json.loads(destination.read_text())["settings"]
         assert atlas_settings["requested_area_stencil"] == stencil
         assert atlas_settings["paired_atlas_identity"] is None
+    # Exact reuse implies compact admission independently of the explicit flag
+    # and its argument order; profiling must preserve this resolution.
+    for profiled in (False, True):
+        for mode in ("default", "off", "on"):
+            compaction = () if mode == "default" else ("--area-pair-compaction", mode)
+            for reverse in (False, True):
+                exact = ("--exact-mutation-reuse", "on")
+                flags = (*compaction, *exact) if reverse else (*exact, *compaction)
+                destination = root / f"exact-compaction-{profiled}-{mode}-{reverse}.json"
+                invoke(["--scene", str(malformed), "--output", str(destination),
+                        "--estimator", "area-replay", "--area-path-domain", "enhanced",
+                        "--area-contribution-replay", "prefix", "--spectral-transport", "hero",
+                        *flags, *(["--profile-stages"] if profiled else [])])
+                selected = json.loads(destination.read_text())["settings"]
+                assert selected["exact_mutation_reuse"] is True
+                assert selected["requested_area_pair_compaction"] == (mode == "on")
+                assert selected["area_pair_compaction"] is True
+                assert selected["effective_area_pair_compaction"] is None
+                assert selected["profile_stages"] == profiled
     for domain in ("summed", "contribution", "enhanced"):
         destination = root / f"area-domain-{domain}.json"
         invoke(["--scene", str(malformed), "--output", str(destination),
