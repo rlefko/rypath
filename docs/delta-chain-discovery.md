@@ -141,6 +141,13 @@ mutations. A separate native viewer run reported law 2 on all eight
 submissions and displayed all six measured frames after warm-up.
 The renderer still defaults to canonical discovery.
 
+A separate viewer smoke on revision `a365e55` combined delta-unit discovery,
+fresh/imported shade roles and exact lens reuse. All six measured Pavilion
+night frames were presented after warm-up. Each frame verified its actual
+source identity, discovery law 2 and enabled compact admission. This scene
+reported zero cached finite-lens evaluations, so the run checks coexistence
+and presentation rather than a lens-reuse speedup.
+
 ## Held-out comparison
 
 Each of eight new seed sessions traced the same static view for 96 submissions. After eight warm-up submissions, each arm had 20.0 seconds of measured signed-pipeline time. The score integrates the last completed image over the viewing interval. A slow frame leaves the previous image visible. Raw and signed use the same presentation clock. MSE uses signed-linear RGB and an independent 512-SPP full-raster reference. Regional excursions below use the corrected 8,192-SPP mean.
@@ -159,7 +166,42 @@ Each of eight new seed sessions traced the same static view for 96 submissions. 
 
 Intervals above are paired Student-t intervals over eight independent seed sessions. The reference is held fixed. A zero interval means neither arm exceeded the threshold in the observed window. Eight sessions leave unobserved rare events possible.
 
-Pool contrast was also measured at the common 96th submission. The reference signal power uses only cross-products of independent batches. Approximate intervals below include seed and reference-batch variation using separate leave-one-out estimates. A gain of 1 means the measured image retains the reference-aligned spatial contrast in that band.
+The MSE values above average the image visible throughout the full 20-second
+window. Contrast at the final visible image is a separate endpoint; it is not
+the time average of contrast or the contrast at a common submission count.
+
+At that deadline, canonical had completed 58 measured submissions for every
+seed; unit delta had completed 57 for six seeds and 56 for two. Including the
+eight warm-ups, the final visible source indices were 65, 64 and 63 respectively
+(zero-based). Each endpoint was recovered once with its original frozen research
+binary, seed, settings and reference identity. The original measured clocks
+selected the source indices; recovery timings did not select new endpoints.
+All 16 recoveries matched the saved raw and signed pool means at every original
+submission, and the endpoint pool RGB MSE differences were zero. These regional
+metric checks do not establish pixel identity with the original images or
+invariance across independently built acceleration structures.
+
+| Signed pool band at 20 s | Canonical gain [interval] | Unit delta gain [interval] | Paired gain change [interval] |
+|---|---:|---:|---:|
+| Fine | 0.9260 [0.8076, 1.0444] | 0.9257 [0.8021, 1.0493] | -0.00032 [-0.00635, +0.00571] |
+| Medium | 0.9339 [0.8435, 1.0244] | 0.9335 [0.8397, 1.0273] | -0.00046 [-0.00469, +0.00376] |
+
+These gains use signed linear luminance in the same pool crop and fine/medium
+difference-of-Gaussian bands as the fixed-submission diagnostic below. Signal
+power uses cross-products of the eight independent 1,024-SPP reference batches,
+not their noisy self-products. Approximate 95% joint intervals combine separate
+leave-one-seed and leave-one-reference-batch variance estimates with a Student-t
+factor for seven degrees of freedom. Paired changes retain the common seed and
+reference batches. The intervals are conditional on the original presentation
+clocks; recovery adds no independent timing repetitions. Neither band's arm
+interval lies entirely inside the predeclared [0.90, 1.10] acceptance range.
+The paired differences span zero and do not establish a contrast improvement.
+
+As a separate fixed-submission diagnostic, pool contrast was measured at the
+common 96th submission. The reference signal power uses only cross-products of
+independent batches. Approximate intervals below include seed and reference-batch
+variation using separate leave-one-out estimates. A gain of 1 means the measured
+image retains the reference-aligned spatial contrast in that band.
 
 | Signed pool band | Canonical gain [interval] | Unit delta gain [interval] | Paired gain change [interval] |
 |---|---:|---:|---:|
