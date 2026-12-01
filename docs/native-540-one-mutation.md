@@ -84,7 +84,7 @@ same raw sequence and guides as the native MetalFX comparison.
 
 A trial that reduced signed history in response to disagreement between fast
 and slow luminance estimates moved the last crossing to frame 158. It also
-increased the count to 76 and the 224-frame mean positive regional-mean excess
+increased the count to 76 and the 224-frame mean positive per-pixel luminance excess
 from 0.00449 to 0.00641. It failed the duration and brightness criteria.
 
 The result for detail went the other way. At frame 224, against an 8,192-SPP

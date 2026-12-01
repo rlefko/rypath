@@ -25,7 +25,7 @@ struct FrameWorkPass {
     std::uint32_t boundary_active_max = 0;
     double gpu_seconds = 0, inter_command_seconds = 0, encode_seconds = 0;
     bool gpu_time_valid = true;
-    FrameImportWork imports;
+    FrameImportWork imports{};
 };
 struct FrameWorkDiagnostics {
     bool requested = false, complete = true;
