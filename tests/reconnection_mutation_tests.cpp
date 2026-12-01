@@ -230,6 +230,44 @@ void boundaries() {
     need(mixed.status == er::Status::ok && real(mixed.value) == .375L &&
              real(local::mixture_density(false, number(.25L), number(.5L)).value) == .25L,
          "50/50 mixture retains both component densities");
+    const auto large_mixture = local::mixture_density(true, {.75f, 4096}, {.75f, 4096});
+    need(large_mixture.status == er::Status::ok && er::same(large_mixture.value, {.75f, 4096}),
+         "Representable mixture does not preflight its unhalved sum");
+    for (int exponent : {-4096, 4096}) {
+        auto shifted = local::prepare(
+            {one, {.5f, exponent}, {.5f, exponent}, {.5f, exponent}, {.5f, exponent}});
+        const auto result = local::finish(shifted);
+        need(result.status == local::Status::ok && result.accepted && result.words_used == 0 &&
+                 er::same(result.weight, one),
+             "Common out-of-range score exponents cancel before serialization");
+    }
+    for (int exponent : {-4096, 4096}) {
+        auto ratio = local::prepare({one,
+                                     {.5f, exponent},
+                                     {.5f, exponent - (exponent > 0 ? 1 : -1)},
+                                     {.5f, exponent},
+                                     {.5f, exponent}});
+        need(ratio.status == local::Status::ok &&
+                 local::feed_random_word(ratio, 0) == local::Status::ok,
+             "Unequal out-of-range scores preserve ratio after common rescaling");
+        const auto result = local::finish(ratio);
+        need(result.status == local::Status::ok && result.accepted &&
+                 real(result.weight) == (exponent > 0 ? 2.L : .5L) &&
+                 result.words_used == (exponent > 0 ? 1u : 0u),
+             "Rescaled uphill/downhill outcomes return actual corrected weight");
+    }
+    auto uphill = local::prepare({number(3), number(1), number(2), one, one});
+    const auto up = local::finish(uphill);
+    need(up.status == local::Status::ok && up.accepted && up.words_used == 0 &&
+             real(up.weight) == 1.5L,
+         "Completed uphill branch returns corrected UCW without entropy");
+    auto downhill = local::prepare({number(3), number(2), number(1), one, one});
+    need(local::feed_random_word(downhill, 0) == local::Status::ok,
+         "Downhill accepted branch consumes strict-threshold entropy");
+    const auto down = local::finish(downhill);
+    need(down.status == local::Status::ok && down.accepted && down.words_used == 1 &&
+             real(down.weight) == 6.L,
+         "Completed downhill branch returns corrected UCW and actual word count");
     // Exponent-separated actual acceptance survives a ratio outside FLOAT.
     auto cancellable = local::prepare({{.5f, -1000}, {.5f, 2000}, {.5f, -2000}, one, one});
     need(cancellable.status == local::Status::ok && cancellable.accepted_weight.exponent == 3000,

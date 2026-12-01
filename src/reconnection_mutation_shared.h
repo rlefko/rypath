@@ -36,12 +36,12 @@ inline er::NumberResult mixture_density(bool eligible, Number spectral, Number l
         return {{0, 0}, er::Status::invalid_candidate};
     if (!eligible)
         return {spectral, er::Status::ok};
-    auto sum = er::checked_add(spectral, local);
-    if (sum.status == er::Status::ok && !er::zero(sum.value)) {
-        --sum.value.exponent;
-        sum = er::checked_result(sum.value);
-    }
-    return sum;
+    if (er::zero(spectral) && er::zero(local))
+        return {};
+    auto sum =
+        er::zero(spectral) ? local : (er::zero(local) ? spectral : reuse::sum(spectral, local));
+    --sum.exponent;
+    return er::checked_result(sum);
 }
 
 inline Prepared prepare(Transition input) {
@@ -59,25 +59,34 @@ inline Prepared prepare(Transition input) {
         p.support_rejection = true;
         return p;
     }
-    const auto source = er::checked_multiply(input.source_target, input.forward_density);
-    const auto proposal = er::checked_multiply(input.proposal_target, input.reverse_density);
-    if (source.status != er::Status::ok || proposal.status != er::Status::ok) {
+    auto source = reuse::product(input.source_target, input.forward_density);
+    auto proposal = reuse::product(input.proposal_target, input.reverse_density);
+    // Scores are used only through their ratio. Rescale BOTH by one exact
+    // power of two before imposing Number's serialized exponent domain.
+    const int maximum = source.exponent > proposal.exponent ? source.exponent : proposal.exponent;
+    const int minimum = source.exponent < proposal.exponent ? source.exponent : proposal.exponent;
+    int shift = maximum > int(er::maximum_exponent) ? maximum - int(er::maximum_exponent) : 0;
+    if (minimum - shift < -int(er::maximum_exponent))
+        shift = minimum + int(er::maximum_exponent);
+    source.exponent -= shift;
+    proposal.exponent -= shift;
+    if (!er::positive(source) || !er::positive(proposal)) {
         p.status = Status::arithmetic_failure;
         return p;
     }
     // Reuse the represented-dyadic decision, not its symmetric-Q normalizer.
-    p.acceptance = er::prepare_normalizer_acceptance({.5f, 1}, source.value, proposal.value);
+    p.acceptance = er::prepare_normalizer_acceptance({.5f, 1}, source, proposal);
     p.status = p.acceptance.status;
     if (p.status != Status::ok)
         return p;
     auto corrected =
         reuse::product(input.weight, reuse::quotient(input.reverse_density, input.forward_density));
-    if (!er::same(source.value, proposal.value)) {
+    if (!er::same(source, proposal)) {
         const auto probability = p.acceptance.smaller_ratio;
         const auto rare =
             reuse::normalized(float(probability.significand), -int(probability.bit_count));
-        corrected = er::less(source.value, proposal.value) ? reuse::product(corrected, rare)
-                                                           : reuse::quotient(corrected, rare);
+        corrected = er::less(source, proposal) ? reuse::product(corrected, rare)
+                                               : reuse::quotient(corrected, rare);
     }
     // UCW' = UCW * q(y,x) A(y,x) / (q(x,y) A(x,y)). The dyadic
     // probability above is exactly the one sampled in BOTH directions.

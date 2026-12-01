@@ -54,7 +54,9 @@ W_rejected = W
 
 The implementation in
 [reconnection_mutation_shared.h](../src/reconnection_mutation_shared.h) retains
-scaled mantissas/exponents, uses the existing strict represented-dyadic decision
+scaled mantissas/exponents, rescales both MH scores by one common exact
+power of two before imposing serialized exponent bounds, uses the existing
+strict represented-dyadic decision
 primitive, and computes the weight correction from that same dyadic in both
 directions. It returns UCW `W`, whereas production Area stores `Z=W*t`.
 An adapter must make that conversion explicitly. Zero proposal target or reverse
@@ -135,7 +137,10 @@ one blocked adjacent link, local/spectral self-overlap and one-way local support
 It enumerates weighted accepted/rejected paths from a nonstationary start through
 0/1/2/4 steps, checks every indicator and signed contributions, and checks
 represented decision equality boundaries, exponent-separated acceptance and
-weight preflight. Maximum pair-flow absolute residual is `4.65661e-10`.
+weight preflight. Large mixture components are halved before the final range
+check; common out-of-range MH score factors cancel without discarding valid
+ratios. Accepted uphill/downhill return values, entropy counts and status are
+checked through the completed transition interface. Maximum pair-flow absolute residual is `4.65661e-10`.
 Negative controls detect omitted weight correction, omitted state-dependent
 component selection and omitted cell-mass conversion, with residuals
 `0.032517`, `0.00292969` and `0.00390625`, respectively. Tests bound numerical
