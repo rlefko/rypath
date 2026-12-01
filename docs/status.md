@@ -8,6 +8,11 @@ four-map reuse on the M4 Max. The 50 ms Cornell/Prism and 100 ms Pavilion
 budgets remain open. Fresh spectral path evaluation alone exceeds them.
 [Zero-mutation performance study](zero-mutation-performance.md)
 
+The [native 540p one-mutation study](native-540-one-mutation.md) separates fresh
+spectral shading, mutation replay and spatial imports. Independent PT with native
+MetalFX clears the mean budgets in the short static screen. Full Enhanced with a
+mutation remains above the p95 targets.
+
 The native 960×540 investigation measures direct reuse, selective reuse and
 signed reconstruction independently. Short full-domain screens and eight held-out
 Cornell seeds favor ordinary compensated roulette for the residual. The experiment

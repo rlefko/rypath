@@ -55,6 +55,7 @@ selection, every completed `path_work.passes[]` evaluation row now contains:
 "imports": {
   "available": true,
   "structural_nulls": 0,
+  "cached_mutations": 0,
   "generic_replay": 0,
   "owned_endpoint": 0,
   "interior": 0,
@@ -73,8 +74,8 @@ initialization/refill pipelines; they are not added to the shade entry.
 Each complete nonfresh leaf must satisfy
 
 ```text
-generic + owned_endpoint + interior + structural_nulls = pixels
-physical_evaluations + structural_nulls = pixels
+generic + owned_endpoint + interior + structural_nulls + cached_mutations = pixels
+physical_evaluations + structural_nulls + cached_mutations = pixels
 sum(suffix_hits) + suffix_misses <= interior
 ```
 
@@ -82,8 +83,8 @@ Fresh leaves have zero imports. All category sums use bounded arithmetic. A bad
 GPU partition fails the frame; duplicate or invalid host diagnostic publication
 invalidates the diagnostic. Counters are read only after command completion and
 published once per complete leaf, so repeated queue quanta do not recount owners.
-Wavefront contract 32 appends three counters (64 to 76 bytes) while preserving
-all prior offsets. No record, history or contribution-path law changes.
+The standalone probe used Wavefront contract 32. Integrated contract 34 appends
+three counters after the exact-mutation and primary-hit counters (84 to 96 bytes). No record, history or contribution-path law changes.
 
 ## Validation
 

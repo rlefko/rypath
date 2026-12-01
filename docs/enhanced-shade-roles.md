@@ -14,8 +14,8 @@ Raw spectral accumulation remains separate from reconstruction. The option
 requires packed one-event, full-domain Enhanced wavefront Area. Selective reuse,
 the fresh direct collector and compact residual continuation are rejected.
 Canonical direct split, suffix replay and pair compaction retain their existing
-semantics. Older metallibs remain usable with the default; opting into roles
-requires the new function constant capability and fails clearly when absent.
+semantics. The integrated build requires the Wavefront 34 handshaking entry. Enabling roles
+also requires its function constant capability.
 
 The independent benchmark option `--shade-max-threads N` sets
 `MTLComputePipelineDescriptor.maxTotalThreadsPerThreadgroup` for the selected
