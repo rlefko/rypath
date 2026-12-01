@@ -31,6 +31,15 @@ int main() try {
     need(!frame_area_contribution_family(FrameAreaPathDomain::summed));
     const AreaPathDomainContext domain{2, 65, 1.f, 0, 1, 1};
     need(same_area_path_domain_context(domain, domain));
+    auto delta_domain = domain;
+    delta_domain.fresh_discovery_version =
+        frame_area_discovery_version(FrameAreaPathDomain::enhanced, FrameAreaDiscovery::delta_unit);
+    need(delta_domain.fresh_discovery_version == 2 &&
+         !same_area_path_domain_context(domain, delta_domain));
+    need(FrameConfig{}.area_discovery == FrameAreaDiscovery::canonical);
+    need(frame_area_discovery_version(FrameAreaPathDomain::enhanced) == 1);
+    need(parse_frame_area_discovery("delta-unit") == FrameAreaDiscovery::delta_unit);
+    need(!parse_frame_area_discovery("delta"));
     using DomainWords = std::array<std::uint32_t, sizeof(domain) / 4>;
     const auto domain_words = std::bit_cast<DomainWords>(domain);
     // Every mode/depth/scale/replay word participates, including a one-bit scale

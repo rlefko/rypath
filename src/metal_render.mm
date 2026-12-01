@@ -104,6 +104,8 @@ bool frame_selective_compact(const FrameConfig &config) {
     return config.compact_selective && config.selective_reuse != rypath_selective::Mode::full;
 }
 std::string validate_area_reuse(const FrameConfig &config) {
+    if (const auto error = validate_frame_area_discovery(config); !error.empty())
+        return error;
     if (config.compact_selective && config.selective_reuse == rypath_selective::Mode::full)
         return "Compact selective execution requires a selective mask";
     if (!rypath_selective::valid_tile(config.selective_tile_size) ||
@@ -3371,6 +3373,17 @@ struct FrameSession::Impl {
             [transport_constants setConstantValue:&config.primary_hit_reuse
                                              type:MTLDataTypeBool
                                           atIndex:primary_hit_wire::function_constant];
+        bool discovery_capability = false;
+        for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
+            discovery_capability |= value.index == rypath_enhanced_discovery::function_constant &&
+                                    value.type == MTLDataTypeBool;
+        const bool delta_discovery = config.area_discovery == FrameAreaDiscovery::delta_unit;
+        if (delta_discovery && !discovery_capability)
+            return "Selected shade kernel lacks delta-unit discovery capability v2";
+        if (discovery_capability)
+            [transport_constants setConstantValue:&delta_discovery
+                                             type:MTLDataTypeBool
+                                          atIndex:rypath_enhanced_discovery::function_constant];
         bool leaf_capability = false;
         for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary.allValues)
             leaf_capability |= value.index == wavefront_wire::leaf_texture_graphs_constant &&
@@ -4592,18 +4605,18 @@ struct FrameSession::Impl {
         }
         context.parameters = p;
         context.texture = texture;
-        context.domain = {static_cast<std::uint32_t>(config.area_path_domain),
-                          frame_area_contribution_family(config.area_path_domain) ? p.max_depth
-                                                                                  : 0u,
-                          config.target_scale,
-                          frame_area_contribution_family(config.area_path_domain)
-                              ? static_cast<std::uint32_t>(config.contribution_replay)
-                              : 0u,
-                          frame_area_canonical_version(config.area_path_domain),
-                          frame_area_discovery_version(config.area_path_domain),
-                          config.enhanced_direct_split ? 1u : 0u,
-                          config.compact_direct_residual ? 1u : 0u,
-                          config.fresh_direct_collector ? 1u : 0u};
+        context.domain = {
+            static_cast<std::uint32_t>(config.area_path_domain),
+            frame_area_contribution_family(config.area_path_domain) ? p.max_depth : 0u,
+            config.target_scale,
+            frame_area_contribution_family(config.area_path_domain)
+                ? static_cast<std::uint32_t>(config.contribution_replay)
+                : 0u,
+            frame_area_canonical_version(config.area_path_domain),
+            frame_area_discovery_version(config.area_path_domain, config.area_discovery),
+            config.enhanced_direct_split ? 1u : 0u,
+            config.compact_direct_residual ? 1u : 0u,
+            config.fresh_direct_collector ? 1u : 0u};
         return {};
     }
     std::string assign_suffix_context(unsigned destination_index) {
@@ -5888,7 +5901,11 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
                                               ? c.contribution_replay
                                               : FrameContributionReplay::full;
         frame->info.canonical_transport_version = frame_area_canonical_version(c.area_path_domain);
-        frame->info.fresh_discovery_version = frame_area_discovery_version(c.area_path_domain);
+        frame->info.fresh_discovery_version =
+            frame_area_discovery_version(c.area_path_domain, c.area_discovery);
+        frame->info.area_discovery = c.area_discovery;
+        frame->info.area_discovery_capability_verified =
+            c.area_discovery == FrameAreaDiscovery::delta_unit;
         frame->info.history_cap_policy = c.history_cap_policy;
         frame->info.enhanced_history_cap =
             c.area_path_domain == FrameAreaPathDomain::enhanced
@@ -6567,6 +6584,8 @@ FrameSessionTestAccess::build_shared_scene(const RenderScene &scene, const Frame
           (a.selective_reuse == rypath_selective::Mode::full ||
            b.selective_reuse == rypath_selective::Mode::full))) &&
         a.enhanced_history_cap == b.enhanced_history_cap;
+    // Discovery-policy contrasts likewise own independent histories and are statistical
+    // except on all-connectible scenes; imported replay is policy-independent.
     // A coating-policy contrast is an explicit statistical test arm, like the existing
     // fresh/full contrast above; all other physical configuration remains matched.
     if (!same) {

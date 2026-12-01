@@ -118,6 +118,7 @@ foreach(shader IN ITEMS viewer frame temporal_denoiser smoke geometry analytic_p
             "${CMAKE_CURRENT_SOURCE_DIR}/src/direct_split_shared.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/enhanced_confidence_shared.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/enhanced_wire.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/enhanced_discovery_shared.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/shaders/enhanced_light.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/enhanced_decision_shared.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/contribution_path_shared.h"

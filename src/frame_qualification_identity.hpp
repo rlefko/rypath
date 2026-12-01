@@ -26,6 +26,10 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
     };
     if (diagnostic)
         diagnostic->clear();
+    if (!validate_frame_area_discovery(c).empty() || f.area_discovery != c.area_discovery ||
+        f.area_discovery_capability_verified !=
+            (c.area_discovery == FrameAreaDiscovery::delta_unit))
+        return fail("Qualification discovery identity/capability mismatch");
     if (!validate_frame_coating_proposal(c).empty() ||
         f.coating_proposal_requested != c.coating_proposal ||
         f.coating_proposal != c.coating_proposal ||
@@ -124,7 +128,8 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
                                       ? c.contribution_replay
                                       : FrameContributionReplay::full) ||
         f.canonical_transport_version != frame_area_canonical_version(c.area_path_domain) ||
-        f.fresh_discovery_version != frame_area_discovery_version(c.area_path_domain) ||
+        f.fresh_discovery_version !=
+            frame_area_discovery_version(c.area_path_domain, c.area_discovery) ||
         f.contribution_depth !=
             (frame_area_contribution_family(c.area_path_domain) ? scene_depth : 0u))
         return fail("Qualification path domain/replay/law/depth mismatch");

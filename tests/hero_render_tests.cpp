@@ -861,10 +861,15 @@ ContributionCapture enhanced_capture(FrameSession &frames, const FrameConfig &c,
              info.area_path_domain == FrameAreaPathDomain::enhanced &&
              info.contribution_replay == c.contribution_replay &&
              info.contribution_depth == depth && info.canonical_transport_version == 4 &&
-             info.fresh_discovery_version == 1 && info.history_used == history &&
-             info.temporal_candidates == (history ? 2u : 1u) && info.spatial_candidates == 5 &&
-             info.completed_samples == pixels && info.fresh_candidates == pixels &&
-             info.logical_evaluations == logical && info.completed_evaluations >= pixels &&
+             info.fresh_discovery_version ==
+                 frame_area_discovery_version(c.area_path_domain, c.area_discovery) &&
+             info.area_discovery == c.area_discovery &&
+             info.area_discovery_capability_verified ==
+                 (c.area_discovery == FrameAreaDiscovery::delta_unit) &&
+             info.history_used == history && info.temporal_candidates == (history ? 2u : 1u) &&
+             info.spatial_candidates == 5 && info.completed_samples == pixels &&
+             info.fresh_candidates == pixels && info.logical_evaluations == logical &&
+             info.completed_evaluations >= pixels &&
              info.completed_evaluations + info.analytic_null_evaluations +
                      info.cached_evaluations ==
                  logical &&
@@ -2855,6 +2860,123 @@ void spatial_import_controls() {
               << " suffix_misses=" << misses << '\n';
 }
 
+void delta_discovery_controls() {
+    need(FrameConfig{}.area_discovery == FrameAreaDiscovery::canonical,
+         "Canonical discovery remains default");
+    auto scene = enhanced_cavity();
+    scene.max_depth = 6;
+    scene.materials[0].constant = .9f;
+    for (unsigned mutations : {0u, 3u}) {
+        auto canonical = enhanced_config();
+        canonical.width = canonical.height = 7;
+        canonical.capacity = 11;
+        canonical.mutation_steps = mutations;
+        auto delta = canonical;
+        delta.area_discovery = FrameAreaDiscovery::delta_unit;
+        auto pair = FrameSessionTestAccess::build_shared_scene(scene, canonical, delta);
+        need(pair.status == GeometryStatus::success && pair.shared_renderer &&
+                 pair.independent_history && pair.independent_owned_records,
+             pair.diagnostic);
+        for (unsigned n = 0; n < 3; ++n) {
+            const auto a =
+                enhanced_capture(*pair.sessions[0], canonical, scene.max_depth, n, high_sample + n);
+            const auto b =
+                enhanced_capture(*pair.sessions[1], delta, scene.max_depth, n, high_sample + n);
+            exact(a.image, b.image);
+            need(a.info.completed_evaluations == b.info.completed_evaluations &&
+                     a.info.cached_evaluations == b.info.cached_evaluations &&
+                     a.info.analytic_null_evaluations == b.info.analytic_null_evaluations &&
+                     a.info.mutation_attempts == b.info.mutation_attempts &&
+                     a.info.mutation_accepts == b.info.mutation_accepts &&
+                     a.info.enhanced_suffix_hits == b.info.enhanced_suffix_hits &&
+                     a.info.enhanced_suffix_misses == b.info.enhanced_suffix_misses,
+                 "All-diffuse law contrast preserves exact work, mutation and suffix accounting");
+            const auto x = FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[0], n);
+            const auto y = FrameSessionTestAccess::snapshot_enhanced(*pair.sessions[1], n);
+            need(x.status == GeometryStatus::success && y.status == GeometryStatus::success &&
+                     x.history.size() == y.history.size() &&
+                     x.temporal.size() == y.temporal.size() &&
+                     std::memcmp(x.history.data(), y.history.data(),
+                                 x.history.size() * sizeof(area_wire::History)) == 0 &&
+                     std::memcmp(x.temporal.data(), y.temporal.data(),
+                                 x.temporal.size() * sizeof(area_wire::Temporal)) == 0,
+                 "All-diffuse discovery contrast preserves exact weighted tuples and independent "
+                 "import law");
+        }
+    }
+    // An attenuating diffuse-transmission sheet precedes two matched-index
+    // thin dielectric sheets and the only emitter. No direct light connection
+    // crosses the intervening sheets. E3 is reached with canonical discovery
+    // mass (.25)^2; delta-unit retains the same physical beta with mass one.
+    auto chain = base();
+    chain.max_depth = 3;
+    SpectralMaterial attenuator;
+    attenuator.kind = SpectralMaterialKind::constant;
+    attenuator.scattering = ScatteringKind::diffuse_transmission;
+    attenuator.constant = 0;
+    attenuator.surface.transmittance = .25f;
+    chain.materials = {attenuator, glass(true, true), SpectralMaterial{}};
+    chain.materials[2].kind = SpectralMaterialKind::constant;
+    AreaEmission emitter;
+    emitter.radiance.fill(.5f);
+    chain.area_emissions.push_back(emitter);
+    plane(chain, 1, false, 0);
+    plane(chain, 2, false, 1);
+    plane(chain, 3, false, 1);
+    plane(chain, 4, false, 2, 0);
+    frames(chain);
+    auto canonical = enhanced_config();
+    canonical.width = canonical.height = 1;
+    canonical.capacity = 1;
+    canonical.mutation_steps = 0;
+    canonical.area_reuse = FrameAreaReuse::fresh;
+    auto delta = canonical;
+    delta.area_discovery = FrameAreaDiscovery::delta_unit;
+    auto pair = FrameSessionTestAccess::build_shared_scene(chain, canonical, delta);
+    need(pair.status == GeometryStatus::success && pair.shared_renderer, pair.diagnostic);
+    // CPU Philox branch-control address: serial20 gate words are 0x2cd43235
+    // and 0x161be85e, both below q=.25's 0x40000000 cutoff. Advance every
+    // accepted serial0..20; sample labels alone cannot select this address.
+    unsigned reached = 0, rescued = 0, compensated = 0;
+    for (unsigned n = 0; n <= 20; ++n) {
+        std::array<FrameCapture, 2> images;
+        for (unsigned arm = 0; arm < 2; ++arm) {
+            auto submitted = pair.sessions[arm]->submit({high_sample + n, 73, {}});
+            need(submitted.status == GeometryStatus::success && submitted.frame,
+                 submitted.diagnostic);
+            const auto info = submitted.frame->wait();
+            need(info.status == FrameStatus::complete && info.completed_samples == 1 &&
+                     info.logical_evaluations == 1 && info.completed_evaluations == 1 &&
+                     !info.history_used && info.area_serial == n &&
+                     info.fresh_discovery_version == arm + 1,
+                 "Transmissive-chain fresh work and effective law identity");
+            images[arm] = submitted.frame->capture();
+            need(images[arm].status == GeometryStatus::success && images[arm].raw_xyz.size() == 1,
+                 images[arm].diagnostic);
+        }
+        const float a = images[0].raw_xyz[0][1], b = images[1].raw_xyz[0][1];
+        reached += b > 0;
+        rescued += a == 0 && b > 0;
+        compensated += a > 0;
+        if (n == 20)
+            need(a > 0, "Predeclared canonical-surviving serial20 reaches the transmitted emitter");
+        if (a > 0)
+            need(b > 0 && std::abs(a - 16 * b) <= 128 * std::numeric_limits<float>::epsilon() * a,
+                 "Canonical surviving endpoint retains exact discovery compensation relative to "
+                 "unit survival");
+        std::cout << "delta_chain sample=" << n << " canonical_y=" << a << " delta_y=" << b << '\n';
+    }
+    need(reached > 0 && rescued > 0 && compensated > 0,
+         "Predeclared transmissive-chain samples witness real positive "
+         "emission beyond canonical discovery cutoffs");
+    auto invalid = enhanced_config();
+    invalid.area_discovery = FrameAreaDiscovery::delta_unit;
+    invalid.estimator = FrameEstimator::independent;
+    need(build_frame_session(scene, invalid).status != GeometryStatus::success,
+         "Independent PT cannot acquire Area discovery law");
+    std::cout << "Delta discovery all-diffuse same-AS exact controls passed\n";
+}
+
 void enhanced_suffix_controls() {
     namespace tape = rypath_enhanced_suffix_tape;
     auto scene = enhanced_cavity();
@@ -3675,6 +3797,7 @@ int main(int argc, char **argv) {
         const bool enhanced_atlas = argc == 2 && std::string_view(argv[1]) == "--enhanced-atlas";
         const bool enhanced_motion = argc == 2 && std::string_view(argv[1]) == "--enhanced-motion";
         const bool enhanced_pairs = argc == 2 && std::string_view(argv[1]) == "--enhanced-pairs";
+        const bool delta_discovery = argc == 2 && std::string_view(argv[1]) == "--delta-discovery";
         const bool spatial_imports = argc == 2 && std::string_view(argv[1]) == "--spatial-imports";
         const bool enhanced_suffix = argc == 2 && std::string_view(argv[1]) == "--enhanced-suffix";
         const bool enhanced_hybrid = argc == 2 && std::string_view(argv[1]) == "--enhanced-hybrid";
@@ -3682,7 +3805,7 @@ int main(int argc, char **argv) {
                  compact_direct || direct_split || adaptive_cap || event_counts ||
                  contribution_only || enhanced_only || enhanced_nee || enhanced_hybrid ||
                  enhanced_suffix || enhanced_pairs || enhanced_motion || enhanced_atlas ||
-                 enhanced_duplication || enhanced_fresh || spatial_imports,
+                 enhanced_duplication || enhanced_fresh || spatial_imports || delta_discovery,
              "Expected optional --contribution-only, --enhanced, --enhanced-nee or "
              "--enhanced-hybrid, --enhanced-suffix, --enhanced-pairs, --enhanced-motion or "
              "--enhanced-atlas, --enhanced-duplication or --event-counts");
@@ -3756,6 +3879,10 @@ int main(int argc, char **argv) {
         }
         if (enhanced_pairs) {
             enhanced_pair_compaction_controls();
+            return 0;
+        }
+        if (delta_discovery) {
+            delta_discovery_controls();
             return 0;
         }
         if (enhanced_suffix) {

@@ -68,6 +68,21 @@ void primary_hit_controls() {
     check(!valid_frame_qualification_identity(c, bad, 6),
           "wrong primary cache byte receipt rejected");
 }
+void discovery_controls() {
+    auto c = config();
+    auto f = enhanced();
+    c.area_discovery = FrameAreaDiscovery::delta_unit;
+    check(!valid_frame_qualification_identity(c, f, 6), "Ignored discovery policy rejected");
+    f.area_discovery = c.area_discovery;
+    f.fresh_discovery_version = 2;
+    check(!valid_frame_qualification_identity(c, f, 6), "Missing discovery capability rejected");
+    f.area_discovery_capability_verified = true;
+    check(valid_frame_qualification_identity(c, f, 6),
+          "Explicit capability-bound discovery accepted");
+    c.area_discovery = FrameAreaDiscovery::canonical;
+    check(!valid_frame_qualification_identity(c, f, 6),
+          "Stale law2 receipt rejected by canonical request");
+}
 void history_cap_controls() {
     auto c = config();
     auto f = enhanced();
@@ -406,6 +421,7 @@ void atlas() {
 int main() {
     try {
         primary_hit_controls();
+        discovery_controls();
         history_cap_controls();
         direct_split_identity_controls();
         fresh_controls();
