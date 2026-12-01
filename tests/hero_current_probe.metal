@@ -276,11 +276,53 @@ kernel void rypath_hero_current_differential(device uint *out [[buffer(0)]],
     }
     out[index] = compare(original, compact, wo, wi, uc, u, 0xfedcba98u + index, mode);
 }
-// The host dispatches one independent fixture per single-thread group. Declare
-// that bound so private legacy/current preparation state is not provisioned for
-// a larger group by the compiler, particularly on the hosted virtual backend.
+namespace current_probe {
+enum : uint {
+    preparation_count = 84,
+    preparation_schema = 1,
+    legacy_ready = 0x4c454731u,
+    compact_ready = 0x434d5031u,
+    before_ready = 0x42454631u,
+    future_ready = 0x46555431u,
+    preparation_complete = 0x444f4e31u,
+    protocol_failure = 1u << 23
+};
+// GPU-only storage, including its indirect table pointers. The CPU never
+// interprets these bytes: a GPU handshake advertises sizeof/alignment and the
+// host allocates that exact stride with aligned prefix/suffix guards.
+struct PreparationRecord {
+    rypath_packet::Prepared original;
+    HeroFrozenBSDF compact;
+    Wavelengths lambda;
+    uint a, b, legacy, compact_done, before, future, future_both;
+};
+inline uint preparation_mask(uint index) {
+    const uint masks[6] = {0, 1, 3, 15, 2, 17};
+    return masks[index % 6];
+}
+inline bool preparation_expected(uint index) {
+    const uint mask = preparation_mask(index);
+    return (mask == 1 || mask == 3 || mask == 15) && !(index / 6 >= 12 && mask != 1);
+}
+inline bool prepared(const device PreparationRecord &record) {
+    return record.legacy == legacy_ready && record.compact_done == compact_ready;
+}
+} // namespace current_probe
+
 [[max_total_threads_per_threadgroup(1)]]
-kernel void rypath_hero_current_preparation(
+kernel void rypath_hero_current_preparation_layout(device uint *out [[buffer(0)]],
+                                                   uint index [[thread_position_in_grid]]) {
+    if (index != 0)
+        return;
+    out[0] = sizeof(current_probe::PreparationRecord);
+    out[1] = alignof(current_probe::PreparationRecord);
+    out[2] = current_probe::preparation_count;
+    out[3] = current_probe::preparation_schema;
+}
+// Each actual compiled pass contains only preparation OR BSDF comparison.
+// No family, invalid-lane or future-state assertion is removed.
+[[max_total_threads_per_threadgroup(1)]]
+kernel void rypath_hero_current_preparation_legacy(
     device uint *out [[buffer(0)]], device const wire::Material *materials [[buffer(1)]],
     device const uint *data [[buffer(2)]], device const wire::SpectralKnot *knots [[buffer(3)]],
     device const float *rgb [[buffer(4)]], constant wire::Parameters &p [[buffer(5)]],
@@ -289,12 +331,12 @@ kernel void rypath_hero_current_preparation(
     device const wire::TextureLevel *levels [[buffer(8)]], device const uint *texels [[buffer(9)]],
     device const graph_wire::Node *nodes [[buffer(10)]],
     constant wire::TextureGraphParameters &gp [[buffer(11)]],
+    device current_probe::PreparationRecord *scratch [[buffer(12)]],
     uint index [[thread_position_in_grid]]) {
     using namespace current_probe;
-    if (index >= 84)
+    if (index >= preparation_count)
         return;
-    const uint masks[6] = {0, 1, 3, 15, 2, 17};
-    const uint material_index = index / 6, mask = masks[index % 6];
+    const uint material_index = index / 6, mask = preparation_mask(index);
     Resources r{};
     r.alpha.parameters = &p;
     r.alpha.material_data = data;
@@ -315,7 +357,6 @@ kernel void rypath_hero_current_preparation(
     }
     float4 beta(1);
     rypath_packet::Prepared original{};
-    HeroFrozenBSDF compact{};
     graph_wire::Context context{};
     context.u = .375f;
     context.v = .625f;
@@ -323,9 +364,7 @@ kernel void rypath_hero_current_preparation(
     context.dvdy = .25f;
     const bool a =
         prepare_packet(r, materials[material_index], context, lambda, beta, original, mask);
-    const bool b =
-        prepare_hero_current(r, materials[material_index], context, lambda, compact, mask);
-    uint failures = a != b ? 1u << 16 : 0;
+    uint failures = 0;
     if (material_index == 12) {
         const device auto &material = materials[material_index];
         for (uint k = 0; k < 4; ++k) {
@@ -340,16 +379,119 @@ kernel void rypath_hero_current_preparation(
                 failures |= 1u << 19;
         }
     }
-    // Last two cases are valid hero0 but invalid active companions: a compact
-    // coating implementation must not stop preparation after retaining hero0.
-    const bool expected_valid =
-        (mask == 1 || mask == 3 || mask == 15) && !(material_index >= 12 && mask != 1);
-    if (a != expected_valid)
+    if (a != preparation_expected(index))
         failures |= 1u << 17;
-    if (a && b) {
-        failures |=
-            compare(original, compact, normalize(float3(.3f, .2f, 1)),
-                    normalize(float3(-.2f, .1f, 1)), .99f, float2(.15f, .25f), 719, Mode::Radiance);
+    device auto &record = scratch[index];
+    record.original = original;
+    record.lambda = lambda;
+    record.a = uint(a);
+    record.b = record.compact_done = record.before = record.future = record.future_both = 0;
+    record.legacy = legacy_ready; // Publish only after the complete typed store.
+    out[index] = failures;
+}
+
+[[max_total_threads_per_threadgroup(1)]]
+kernel void rypath_hero_current_preparation_compact(
+    device uint *out [[buffer(0)]], device const wire::Material *materials [[buffer(1)]],
+    device const uint *data [[buffer(2)]], device const wire::SpectralKnot *knots [[buffer(3)]],
+    device const float *rgb [[buffer(4)]], constant wire::Parameters &p [[buffer(5)]],
+    constant wire::TextureParameters &tp [[buffer(6)]],
+    device const wire::ImageTexture *textures [[buffer(7)]],
+    device const wire::TextureLevel *levels [[buffer(8)]], device const uint *texels [[buffer(9)]],
+    device const graph_wire::Node *nodes [[buffer(10)]],
+    constant wire::TextureGraphParameters &gp [[buffer(11)]],
+    device current_probe::PreparationRecord *scratch [[buffer(12)]],
+    uint index [[thread_position_in_grid]]) {
+    using namespace current_probe;
+    if (index >= preparation_count)
+        return;
+    device auto &record = scratch[index];
+    if (record.legacy != legacy_ready || record.compact_done || record.before || record.future) {
+        out[index] |= protocol_failure;
+        return;
+    }
+    const uint material_index = index / 6, mask = preparation_mask(index);
+    Resources r{};
+    r.alpha.parameters = &p;
+    r.alpha.material_data = data;
+    r.alpha.graph.parameters = &gp;
+    r.alpha.graph.nodes = nodes;
+    r.alpha.graph.knots = knots;
+    r.alpha.graph.images.parameters = &tp;
+    r.alpha.graph.images.spectra = rgb;
+    r.alpha.graph.images.textures = textures;
+    r.alpha.graph.images.levels = levels;
+    r.alpha.graph.images.texels = texels;
+    r.alpha.graph.images.transfer = rgb; // Linear FLOAT fixture never reads a transfer table.
+    r.knots = knots;
+    const auto lambda = record.lambda;
+    HeroFrozenBSDF compact{};
+    graph_wire::Context context{};
+    context.u = .375f;
+    context.v = .625f;
+    context.dudx = .25f;
+    context.dvdy = .25f;
+    const bool b =
+        prepare_hero_current(r, materials[material_index], context, lambda, compact, mask);
+    if (bool(record.a) != b)
+        out[index] |= 1u << 16;
+    record.compact = compact;
+    record.b = uint(b);
+    record.compact_done = compact_ready;
+}
+
+[[max_total_threads_per_threadgroup(1)]]
+kernel void rypath_hero_current_preparation_compare(device uint *out [[buffer(0)]],
+                                                    device current_probe::PreparationRecord *scratch
+                                                    [[buffer(12)]],
+                                                    constant uint &after [[buffer(13)]],
+                                                    uint index [[thread_position_in_grid]]) {
+    using namespace current_probe;
+    if (index >= preparation_count)
+        return;
+    device auto &record = scratch[index];
+    const bool valid_phase = after <= 1 && prepared(record) &&
+                             (after ? record.before == before_ready && record.future == future_ready
+                                    : record.before == 0 && record.future == 0);
+    if (!valid_phase)
+        out[index] |= protocol_failure;
+    else {
+        if (record.a && record.b && (!after || record.future_both)) {
+            const auto original = record.original;
+            const auto compact = record.compact;
+            out[index] |= compare(original, compact, normalize(float3(.3f, .2f, 1)),
+                                  normalize(float3(-.2f, .1f, 1)), .99f, float2(.15f, .25f), 719,
+                                  Mode::Radiance);
+        }
+        if (!after)
+            record.before = before_ready;
+    }
+    if (after == 1) {
+        if (out[index])
+            out[index] |= (uint(record.legacy == legacy_ready && record.a) << 24) |
+                          (uint(record.compact_done == compact_ready && record.b) << 25) |
+                          (uint(preparation_expected(index)) << 26);
+        out[preparation_count + 1 + index] = preparation_complete;
+    }
+}
+
+[[max_total_threads_per_threadgroup(1)]]
+kernel void rypath_hero_current_preparation_future(device uint *out [[buffer(0)]],
+                                                   device current_probe::PreparationRecord *scratch
+                                                   [[buffer(12)]],
+                                                   uint index [[thread_position_in_grid]]) {
+    using namespace current_probe;
+    if (index >= preparation_count)
+        return;
+    device auto &record = scratch[index];
+    if (!prepared(record) || record.before != before_ready || record.future) {
+        out[index] |= protocol_failure;
+        return;
+    }
+    if (record.a && record.b) {
+        auto original = record.original;
+        auto compact = record.compact;
+        const uint mask = preparation_mask(index);
         HeroTrack old_track, new_track;
         old_track.active_mask = new_track.active_mask = mask;
         for (uint k = 0; k < 4; ++k) {
@@ -363,17 +505,14 @@ kernel void rypath_hero_current_preparation(
         if (old_future != new_future || !same(old_beta, new_beta) ||
             old_track.active_mask != new_track.active_mask ||
             original.active_mask != compact.active_mask)
-            failures |= 1u << 20;
+            out[index] |= 1u << 20;
         for (uint k = 0; k < 4; ++k)
             if (!same(old_track.density.lane[k].fraction, new_track.density.lane[k].fraction) ||
                 old_track.density.lane[k].exponent != new_track.density.lane[k].exponent)
-                failures |= 1u << 20;
-        if (old_future && new_future)
-            failures |= compare(original, compact, normalize(float3(.3f, .2f, 1)),
-                                normalize(float3(-.2f, .1f, 1)), .99f, float2(.15f, .25f), 719,
-                                Mode::Radiance);
+                out[index] |= 1u << 20;
+        record.original = original;
+        record.compact = compact;
+        record.future_both = uint(old_future && new_future);
     }
-    if (failures)
-        failures |= (uint(a) << 24) | (uint(b) << 25) | (uint(expected_valid) << 26);
-    out[index] = failures;
+    record.future = future_ready;
 }

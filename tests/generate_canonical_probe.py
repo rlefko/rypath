@@ -264,7 +264,9 @@ CURRENT_RENDER = b'#include "current_render.metal"\n'
 CURRENT_TRANSPORT = b'#include "current_packet_transport.h"\n'
 CURRENT_STATE = b'#include "current_packet_pt_state.h"\n'
 CURRENT_PROBE_RENDER = b'#include "../shaders/render.metal"\n'
-CURRENT_KERNELS = ('rypath_hero_current_differential', 'rypath_hero_current_preparation')
+CURRENT_KERNELS = ('rypath_hero_current_differential', 'rypath_hero_current_preparation_layout',
+                   'rypath_hero_current_preparation_legacy', 'rypath_hero_current_preparation_compact',
+                   'rypath_hero_current_preparation_compare', 'rypath_hero_current_preparation_future')
 STATE_END = b'#include "hero_pt_state.h"\n'
 STATE_NEXT = b'template <typename State>\ninline void packet_pt_initialize('
 
