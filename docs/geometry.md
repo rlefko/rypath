@@ -438,3 +438,8 @@ The normal raw-image controls pass in that run as well. Full pre-commit hooks an
 the portable CLI/selection checks pass. These results validate the capability
 guard; they do not extend the earlier native-profile numerical guarantees or
 establish a performance benefit.
+
+The isolated [stable native triangle callback experiment](stable-native-intersector.md)
+passes the original 2,136-ray control but fails its expanded coplanar exactness gate.
+Outer ray payloads do not make its offered/pruned candidates identical to the
+manual query; the experiment has no production route or performance qualification.
