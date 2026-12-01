@@ -2725,6 +2725,10 @@ void spatial_import_controls() {
                                   : (fixture == 1 ? contribution_nee_only() : enhanced_cavity());
         if (fixture == 0)
             scene.area_emissions[0].radiance.fill(0);
+        if (fixture == 2) {
+            scene.max_depth = 6;
+            scene.materials[0].constant = .9f; // Late atoms exceed the two-operation tape.
+        }
         auto dense = enhanced_config();
         dense.width = dense.height = 7;
         dense.capacity = 11;
@@ -2799,8 +2803,9 @@ void spatial_import_controls() {
                  "Dense/compact import dispatch preserves exact published weighted tuples");
         }
     }
-    need(nulls > 0 && observed[0] > 0 && observed[1] > 0 && observed[2] > 0 && hits > 0,
-         "Bounded import fixtures witness null/generic/endpoint/interior and actual suffix hit");
+    need(nulls > 0 && observed[0] > 0 && observed[1] > 0 && observed[2] > 0 && hits > 0 &&
+             misses > 0,
+         "Bounded import fixtures witness null/generic/endpoint/interior and suffix hit/fallback");
     std::cout << "Spatial import categories generic=" << observed[0] << " endpoint=" << observed[1]
               << " interior=" << observed[2] << " nulls=" << nulls << " suffix_hits=" << hits
               << " suffix_misses=" << misses << '\n';

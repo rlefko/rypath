@@ -98,7 +98,7 @@ cmake --build --preset release --target rypath_frame_benchmark \
 ctest --preset release -R '^(render.spatial_import|frame.gpu_diagnostics)$' --no-tests=error
 ```
 
-The structural oracle covers generic, all four owned-light tags, interior,
+The GPU-independent benchmark CLI check also passes. The structural oracle covers generic, all four owned-light tags, interior,
 selected-null exclusion, malformed records and unsupported terminal surfaces.
 The diagnostic oracle checks the complete-leaf partition, duplicate publication,
 overflow, excess suffix receipts and malformed null/category totals.
@@ -107,9 +107,22 @@ The bounded GPU control is `metal.hero_spatial_imports`. It uses independent
 histories on the same AS, three 7x7 scenes, three cold/warm frames per scene,
 11-owner queues, selected-prefix replay and suffix caching. It compares compact
 and ordinary replay raw pixels, published weighted tuples, actual path-step
-counts and all per-pass categories/receipts. It requires witnesses of structural
-null, generic, owned-endpoint, interior and successful suffix work. Device
-execution results will be recorded after the common GPU lock is available.
+counts and all per-pass categories/receipts. The depth-six cavity uses albedo .9 so later selected atoms exceed the two-operation
+tape. The test requires witnesses of structural null, generic, owned-endpoint,
+interior, successful suffix work and actual cache-miss fallback.
+
+On the M4 Max, Release with Metal API validation passes `metal.wavefront_queue`
+in 14.62 seconds and the initial bounded spatial control in 87.01 seconds.
+The explicit late-atom fixture passes in 81.89 seconds. The renderer implementation
+is `2d59bc6`; the latter run changes only the test cavity depth/albedo and requires
+nonzero miss witnesses. Its aggregate spatial categories are 208 generic, 656
+owned-endpoint and 312 interior imports. Across all evaluation phases it records
+784 structural nulls, 266 actual suffix hits and 142 actual suffix misses. These
+are work witnesses, not independent statistical samples. Raw pixels, published
+weighted tuples, per-pass categories, suffix outcomes and actual path-step counts
+match compact and dense execution exactly. All GPU checks held the shared
+exclusive execution lock. Local logs are `.cache/validation/spatial-import-001/`
+(`parity.log`, `late-atom-parity.log`, `late-atom-details.log`).
 
 No four-scene timing, sustained performance, equal-quality speedup or default
 promotion is established by these controls. A source chart tag is not evidence
