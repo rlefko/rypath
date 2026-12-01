@@ -133,3 +133,14 @@ complete argv/environment and results. Both seed-index sets map to actual seed
 Release builds expose `--mutations 1 --texture-graphs auto|generic`. The focused tests
 are `render.leaf_texture_proof` and `metal.frame_leaf_mutations`. The latter
 includes cold pipeline creation in its 1800-second limit.
+
+### Session memory
+
+At native 960×540 on Pavilion night, two consecutive 400-frame one-mutation
+sessions on `4c0c2c5` peaked at 5.400 and 5.413 GiB of sampled Metal resource
+allocations. A separate zero-mutation control peaked at 5.400 GiB. Each used
+native MetalFX through camera holds, translation and a cut. All three returned
+to 38.97 MiB of Metal allocations 500 ms after session destruction. Eight
+successive four-frame one-mutation sessions in one process returned to the
+same byte count. The last seven retained 1,186–1,210 MiB of process footprint.
+These completion-time samples exclude transient compilation peaks.
