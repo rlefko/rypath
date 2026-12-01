@@ -23,6 +23,7 @@ struct Options {
     FrameMutationPolicy mutation_policy = FrameMutationPolicy::automatic;
     FrameAreaStencil area_stencil = FrameAreaStencil::automatic;
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
+    FrameAreaDiscovery area_discovery = FrameAreaDiscovery::canonical;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     bool enhanced_shade_roles = FrameConfig{}.enhanced_shade_roles;
     bool exact_mutation_reuse = FrameConfig{}.exact_mutation_reuse;

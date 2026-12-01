@@ -193,6 +193,9 @@ int main() try {
     require(sampling_source_identity("legacy-physical-source", true, true) ==
                 "9aa73352ed57947c6510ee2eba94da9616cfed6d8fc3f13381ff9556d33e8de1",
             "Coherent and shared-coating identities do not compose");
+    require(sampling_source_identity("legacy-physical-source", false, false, "full", false, false,
+                                     1, false, true) != "legacy-physical-source",
+            "Delta discovery sampling identity must differ from canonical");
     {
         rypath::GeometryMesh mesh;
         mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}};

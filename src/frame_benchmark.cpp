@@ -109,6 +109,7 @@ struct Options {
         rypath::SpectralTransportSelection::automatic;
     rypath::FrameEstimator estimator = rypath::FrameEstimator::independent;
     rypath::FrameAreaPathDomain area_path_domain = rypath::FrameAreaPathDomain::summed;
+    rypath::FrameAreaDiscovery area_discovery = rypath::FrameAreaDiscovery::canonical;
     rypath::FrameContributionReplay contribution_replay = rypath::FrameContributionReplay::full;
     rypath::FrameAreaOutput area_output = rypath::FrameAreaOutput::conditional_mean;
     float target_scale = 1.f;
@@ -190,6 +191,7 @@ const char *usage =
     "  [--area-history-cap N (Enhanced maximum temporal confidence, 1 through 20)]\n"
     "  [--area-history-cap-policy fixed|duplication (default: fixed; duplication implies "
     "initial-seed)]\n"
+    "  [--area-discovery canonical|delta-unit (experimental sampling law; default: canonical)]\n"
     "  [--area-path-domain summed|contribution|enhanced (Area only; default: summed)]\n"
     "  [--area-output selected|conditional-mean (Area only; default: conditional-mean)]\n"
     "  [--area-contribution-replay full|prefix (contribution only; default: full)]\n"
@@ -385,6 +387,11 @@ std::string parse(int argc, char **argv, Options &o) {
                 o.area_path_domain = rypath::FrameAreaPathDomain::enhanced;
             else
                 return "area path domain must be summed, contribution, or enhanced";
+        } else if (key == "--area-discovery") {
+            const auto policy = rypath::parse_frame_area_discovery(value);
+            if (!policy)
+                return "area discovery must be canonical or delta-unit";
+            o.area_discovery = *policy;
         } else if (key == "--area-contribution-replay") {
             if (value == "full")
                 o.contribution_replay = rypath::FrameContributionReplay::full;
@@ -648,6 +655,14 @@ std::string parse(int argc, char **argv, Options &o) {
                "wavefront Area without compact direct continuation";
     if (o.shade_max_threads && o.shade_max_threads < o.group_width)
         return "shade max threads must cover group width";
+    if (o.area_discovery != rypath::FrameAreaDiscovery::canonical &&
+        (o.estimator != rypath::FrameEstimator::area_replay ||
+         o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
+         o.execution != rypath::FrameExecution::wavefront ||
+         o.packet_layout != rypath::FramePacketLayout::packed || o.packet_events != 1 ||
+         o.enhanced_direct_split || o.selective_reuse != rypath_selective::Mode::full))
+        return "delta-unit discovery requires full-domain packed one-event Enhanced Area without "
+               "direct split";
     if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs))
         return "fresh direct collector requires direct split, "
                "uncompressed pairs";
@@ -1011,6 +1026,8 @@ struct Observation : rypath::FrameStatisticsSample {
                   mutation_accepts = 0;
     std::uint32_t temporal_candidates = 0, spatial_candidates = 0;
     std::uint32_t canonical_transport_version = 0, fresh_discovery_version = 0;
+    rypath::FrameAreaDiscovery area_discovery = rypath::FrameAreaDiscovery::canonical;
+    bool area_discovery_capability_verified = false;
     bool diffuse_events = false;
     rypath::FrameCoatingProposal coating_proposal = rypath::FrameCoatingProposal::hero_only;
     std::uint32_t coating_proposal_contract = 0;
@@ -1374,8 +1391,11 @@ struct Report {
                     : "null")
             << ",\"canonical_transport_version\":"
             << rypath::frame_area_canonical_version(options.area_path_domain)
+            << ",\"area_discovery\":"
+            << quote(rypath::frame_area_discovery_name(options.area_discovery))
             << ",\"fresh_discovery_version\":"
-            << rypath::frame_area_discovery_version(options.area_path_domain)
+            << rypath::frame_area_discovery_version(options.area_path_domain,
+                                                    options.area_discovery)
             << ",\"contribution_depth\":"
             << (area_path_domain_effective &&
                         rypath::frame_area_contribution_family(options.area_path_domain)
@@ -1677,6 +1697,10 @@ struct Report {
                         ? quote(rypath::frame_contribution_replay_name(f.contribution_replay))
                         : "null")
                 << ",\"canonical_transport_version\":" << f.canonical_transport_version
+                << ",\"area_discovery\":"
+                << quote(rypath::frame_area_discovery_name(f.area_discovery))
+                << ",\"area_discovery_capability_verified\":"
+                << (f.area_discovery_capability_verified ? "true" : "false")
                 << ",\"fresh_discovery_version\":" << f.fresh_discovery_version
                 << ",\"history_used\":" << (f.history_used ? "true" : "false")
                 << ",\"enhanced_temporal_reprojection_requested\":"
@@ -1947,8 +1971,10 @@ void write_reconstructed(rypath::ReconstructedFrame &frame, Output &reconstructe
              : "not-applicable"},
         {"rypath.area.canonical_transport_version",
          std::to_string(rypath::frame_area_canonical_version(options.area_path_domain))},
+        {"rypath.area.discovery", rypath::frame_area_discovery_name(options.area_discovery)},
         {"rypath.area.fresh_discovery_version",
-         std::to_string(rypath::frame_area_discovery_version(options.area_path_domain))},
+         std::to_string(rypath::frame_area_discovery_version(options.area_path_domain,
+                                                             options.area_discovery))},
         {"rypath.area.contribution_replay",
          rypath::frame_area_contribution_family(options.area_path_domain)
              ? rypath::frame_contribution_replay_name(info.source.contribution_replay)
@@ -2215,6 +2241,7 @@ int run(const Options &options) {
         config.estimator = options.estimator;
         config.coherent_film_jitter = options.coherent_film_jitter;
         config.area_path_domain = options.area_path_domain;
+        config.area_discovery = options.area_discovery;
         config.contribution_replay = options.contribution_replay;
         config.area_output = options.area_output;
         config.cache_temporal_evaluations = options.cache_temporal_evaluations;
@@ -2443,8 +2470,12 @@ int run(const Options &options) {
                                  : 0u) &&
                         info.canonical_transport_version ==
                             rypath::frame_area_canonical_version(options.area_path_domain) &&
+                        info.area_discovery == options.area_discovery &&
+                        info.area_discovery_capability_verified ==
+                            (options.area_discovery == rypath::FrameAreaDiscovery::delta_unit) &&
                         info.fresh_discovery_version ==
-                            rypath::frame_area_discovery_version(options.area_path_domain) &&
+                            rypath::frame_area_discovery_version(options.area_path_domain,
+                                                                 options.area_discovery) &&
                         info.contribution_replay == options.contribution_replay &&
                         info.contribution_depth ==
                             (rypath::frame_area_contribution_family(options.area_path_domain)
@@ -2504,7 +2535,8 @@ int run(const Options &options) {
                         info.coating_proposal == rypath::FrameCoatingProposal::shared_diffuse,
                         info.coherent_film_jitter, rypath_selective::name(info.selective_reuse),
                         info.enhanced_direct_split, info.compact_direct_residual,
-                        info.selective_tile_size, info.fresh_direct_collector);
+                        info.selective_tile_size, info.fresh_direct_collector,
+                        info.area_discovery == rypath::FrameAreaDiscovery::delta_unit);
                     observation.leaf_texture_graphs = info.leaf_texture_graphs;
                     if (report.effective_texture_graphs &&
                         *report.effective_texture_graphs != info.leaf_texture_graphs)
@@ -2520,6 +2552,9 @@ int run(const Options &options) {
                     observation.contribution_replay = info.contribution_replay;
                     observation.canonical_transport_version = info.canonical_transport_version;
                     observation.fresh_discovery_version = info.fresh_discovery_version;
+                    observation.area_discovery = info.area_discovery;
+                    observation.area_discovery_capability_verified =
+                        info.area_discovery_capability_verified;
                     observation.history_used = info.history_used;
                     observation.enhanced_suffix_cache = info.enhanced_suffix_cache;
                     observation.enhanced_direct_split = info.enhanced_direct_split;
@@ -2722,9 +2757,11 @@ int run(const Options &options) {
                     {"rypath.area.canonical_transport_version",
                      std::to_string(
                          rypath::frame_area_canonical_version(options.area_path_domain))},
+                    {"rypath.area.discovery",
+                     rypath::frame_area_discovery_name(options.area_discovery)},
                     {"rypath.area.fresh_discovery_version",
-                     std::to_string(
-                         rypath::frame_area_discovery_version(options.area_path_domain))},
+                     std::to_string(rypath::frame_area_discovery_version(options.area_path_domain,
+                                                                         options.area_discovery))},
                     {"rypath.area.contribution_replay",
                      rypath::frame_area_contribution_family(options.area_path_domain)
                          ? rypath::frame_contribution_replay_name(frame_info.contribution_replay)
@@ -2885,6 +2922,10 @@ int run(const Options &options) {
                      std::to_string(frame_info.analytic_null_evaluations)},
                     {"rypath.frame.canonical_transport_version",
                      std::to_string(frame_info.canonical_transport_version)},
+                    {"rypath.frame.area_discovery",
+                     rypath::frame_area_discovery_name(frame_info.area_discovery)},
+                    {"rypath.frame.area_discovery_capability_verified",
+                     frame_info.area_discovery_capability_verified ? "true" : "false"},
                     {"rypath.frame.fresh_discovery_version",
                      std::to_string(frame_info.fresh_discovery_version)},
                     {"rypath.frame.cached_evaluations",

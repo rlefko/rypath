@@ -124,6 +124,7 @@ struct ReconstructionStream::Impl {
     ReconstructionConfig config;
     std::weak_ptr<ReconstructedFrame::Impl> last_completed;
     std::uint32_t width = 0, height = 0, model = 0;
+    FrameAreaDiscovery area_discovery = FrameAreaDiscovery::canonical;
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     std::unique_ptr<MetalFramePipeline> reset, surface, color;
@@ -146,6 +147,7 @@ struct ReconstructionStream::Impl {
         width = lease.info().width;
         height = lease.info().height;
         model = lease.parameters().model;
+        area_discovery = lease.info().area_discovery;
         device = lease.device();
         queue = lease.queue();
         if (!config.output_width)
@@ -904,6 +906,11 @@ ReconstructionStream::submit(const Frame &source, const ReconstructionSubmitOpti
         if (acquired.info.width != impl_->width || acquired.info.height != impl_->height ||
             acquired.lease->parameters().model != impl_->model) {
             result.diagnostic = "Reconstruction source dimensions/model differ from the stream";
+            return result;
+        }
+        if (acquired.info.area_discovery != impl_->area_discovery) {
+            result.diagnostic =
+                "Reconstruction source Area discovery policy differs from the stream";
             return result;
         }
         auto camera = make_camera(*acquired.lease, impl_->config.near_plane);

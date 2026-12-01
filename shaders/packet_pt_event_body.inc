@@ -404,7 +404,8 @@
             }
             direct_density = state.hero.density;
 #if RYPATH_PACKET_EVENT_ENHANCED
-            direct_allowed = sink.continue_discovery(beta, state.hero, count - 1);
+            direct_allowed = sink.continue_discovery(beta, state.hero, count - 1,
+                                                     hero_connectible(current.bsdf));
 #else
             direct_allowed = hero_continue(beta, state.hero, count - 1, sample_uniform(p, draws.w));
 #endif

@@ -707,3 +707,68 @@ kernel void rypath_enhanced_suffix_ownership(
     out[8] = state.failed;
     out[9] = sink.has_interior();
 }
+
+// Actual material classification and Sink gate commits, separate from AS tests.
+// The known .5/.25 incoming betas model a prior attenuating path. Smooth glass
+// and thin transmission must take unit survival; rough glass/diffuse/mixed
+// active support retain canonical discovery, and imports consume no gates.
+kernel void rypath_enhanced_material_discovery(
+    constant wire::Parameters &p [[buffer(0)]],
+    device const rypath::wavefront_wire::Config *configs [[buffer(1)]],
+    device const wire::Point *cie [[buffer(2)]], device uchar *sidecars [[buffer(3)]],
+    device uint *out [[buffer(4)]], device rypath::enhanced_wire::Record *records [[buffer(5)]],
+    device rypath::enhanced_wire::Evaluation *owned [[buffer(6)]],
+    device rypath_enhanced_suffix_tape::Entry *suffixes [[buffer(7)]],
+    uint n [[thread_position_in_grid]]) {
+    if (n >= 6)
+        return;
+    namespace er = rypath_enhanced_runtime;
+    namespace ep = rypath_enhanced_path;
+    namespace cw = rypath::contribution_wire;
+    using namespace rypath_bdpt;
+    const device auto &config = configs[n];
+    const bool imported = n == 4;
+    const cw::Evaluation request{imported ? 5u : ep::fresh_slot, ep::fresh_slot, 0.f, 0};
+    const auto owner = owned[n];
+    auto state = er::begin(request, config, n, owner);
+    er::Sink sink{state, cie, p, config, n, records, owned, suffixes};
+    rypath_packet::Prepared material{};
+    material.active_mask = 15;
+    for (uint lane = 0; lane < 4; ++lane) {
+        material.lane[lane].kind = n == 0 ? 0 : n == 3 || imported ? 3 : 2;
+        material.lane[lane].dielectric.smooth = n != 2;
+        material.lane[lane].dielectric.eta = 1.5f;
+        material.lane[lane].dielectric.alpha_x = material.lane[lane].dielectric.alpha_y =
+            n == 2 ? .1f : 0.f;
+    }
+    if (n == 5) {
+        material.lane[3].dielectric.smooth = false; // One active rough lane is connectible.
+        material.lane[3].dielectric.alpha_x = material.lane[3].dielectric.alpha_y = .1f;
+    }
+    const bool connectible = hero_connectible(material);
+    HeroTrack track;
+    sink.begin_event();
+    const bool first = sink.continue_discovery(float4(.5f), track, 2, connectible);
+    uint second = 2;
+    if (first)
+        second = sink.continue_discovery(float4(.25f), track, 3, connectible);
+    const uint base = 36 * n;
+    out[base] = state.failed;
+    out[base + 1] = uint(connectible);
+    out[base + 2] = uint(first);
+    out[base + 3] = second;
+    out[base + 4] = state.discovery.gates;
+    out[base + 5] = as_type<uint>(state.discovery.probability);
+    out[base + 6] = as_type<uint>(state.direct_probability);
+    out[base + 7] = state.rr_cut;
+    out[base + 8] =
+        rypath_enhanced_decision::word({n, config.contribution_serial_low,
+                                        config.contribution_serial_high, p.seed_low, p.seed_high},
+                                       0);
+    out[base + 9] =
+        rypath_enhanced_decision::word({n, config.contribution_serial_low,
+                                        config.contribution_serial_high, p.seed_low, p.seed_high},
+                                       1);
+    out[base + 10] = state.selection.observed;
+    out[base + 11] = uint(rypath_hero_scattering::valid_structure(material));
+}

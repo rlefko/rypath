@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "enhanced_discovery_shared.h"
 #include "frame_work_diagnostics.hpp"
 #include "gpu_diagnostics.hpp"
 #include "metal_render.hpp"
@@ -18,6 +19,24 @@ namespace rypath {
 enum class FrameExecution { megakernel, wavefront };
 enum class FramePacketLayout { packed, hot_cold, split_trace };
 enum class FrameEstimator { independent, area_replay };
+using FrameAreaDiscovery = rypath_enhanced_discovery::Policy;
+inline constexpr const char *frame_area_discovery_name(FrameAreaDiscovery policy) {
+    switch (policy) {
+    case FrameAreaDiscovery::canonical:
+        return "canonical";
+    case FrameAreaDiscovery::delta_unit:
+        return "delta-unit";
+    }
+    return "invalid";
+}
+inline constexpr std::optional<FrameAreaDiscovery>
+parse_frame_area_discovery(std::string_view name) {
+    if (name == "canonical")
+        return FrameAreaDiscovery::canonical;
+    if (name == "delta-unit")
+        return FrameAreaDiscovery::delta_unit;
+    return std::nullopt;
+}
 enum class FrameCoatingProposal { hero_only = 0, shared_diffuse = 1 };
 inline constexpr const char *frame_coating_proposal_name(FrameCoatingProposal policy) {
     switch (policy) {
@@ -56,8 +75,12 @@ inline constexpr bool frame_area_contribution_family(FrameAreaPathDomain domain)
 inline constexpr std::uint32_t frame_area_canonical_version(FrameAreaPathDomain domain) {
     return domain == FrameAreaPathDomain::enhanced ? 4u : 0u;
 }
-inline constexpr std::uint32_t frame_area_discovery_version(FrameAreaPathDomain domain) {
-    return domain == FrameAreaPathDomain::enhanced ? 1u : 0u;
+inline constexpr std::uint32_t
+frame_area_discovery_version(FrameAreaPathDomain domain,
+                             FrameAreaDiscovery policy = FrameAreaDiscovery::canonical) {
+    return domain != FrameAreaPathDomain::enhanced    ? 0u
+           : policy == FrameAreaDiscovery::delta_unit ? rypath_enhanced_discovery::delta_unit_law
+                                                      : rypath_enhanced_discovery::canonical_law;
 }
 inline constexpr const char *frame_area_path_domain_name(FrameAreaPathDomain domain) {
     switch (domain) {
@@ -268,7 +291,21 @@ struct FrameConfig {
     FrameAreaStencil area_stencil = FrameAreaStencil::automatic;
     // Shared proposals require a declared selected-kernel capability; no fallback.
     FrameCoatingProposal coating_proposal = FrameCoatingProposal::hero_only;
+    FrameAreaDiscovery area_discovery = FrameAreaDiscovery::canonical;
 };
+inline std::string validate_frame_area_discovery(const FrameConfig &c) {
+    if (!rypath_enhanced_discovery::valid(c.area_discovery))
+        return "Invalid Area discovery policy";
+    if (c.area_discovery == FrameAreaDiscovery::canonical)
+        return {};
+    if (c.execution != FrameExecution::wavefront || c.estimator != FrameEstimator::area_replay ||
+        c.area_path_domain != FrameAreaPathDomain::enhanced ||
+        c.packet_layout != FramePacketLayout::packed || c.packet_events != 1 ||
+        c.enhanced_direct_split || c.selective_reuse != rypath_selective::Mode::full)
+        return "Delta-unit discovery requires full-domain packed one-event Enhanced Area without "
+               "direct split";
+    return {};
+}
 inline std::string validate_frame_coating_proposal(const FrameConfig &c) {
     if (c.coating_proposal == FrameCoatingProposal::hero_only)
         return {};
@@ -376,6 +413,8 @@ struct FrameInfo {
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
     std::uint32_t contribution_depth = 0;
     std::uint32_t canonical_transport_version = 0, fresh_discovery_version = 0;
+    FrameAreaDiscovery area_discovery = FrameAreaDiscovery::canonical;
+    bool area_discovery_capability_verified = false;
     // Resolved legacy offsets, ordered d0.x,d0.y,d1.x,d1.y; zero for atlas poses.
     std::array<std::int32_t, 4> area_stencil_offsets{};
     std::uint64_t history_generation = 0;

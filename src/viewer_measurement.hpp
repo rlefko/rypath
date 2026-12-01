@@ -184,6 +184,7 @@ inline std::string measurement_report(const Options &o,
         << ",\"requested_exact_mutation_reuse\":" << (o.exact_mutation_reuse ? "true" : "false")
         << ",\"requested_primary_hit_reuse\":" << (o.primary_hit_reuse ? "true" : "false")
         << ",\"requested_fresh_direct_collector\":" << (o.fresh_direct_collector ? "true" : "false")
+        << ",\"area_discovery\":" << json_string(frame_area_discovery_name(o.area_discovery))
         << ",\"area_path_domain\":" << json_string(frame_area_path_domain_name(o.area_path_domain))
         << ",\"selective_reuse\":" << json_string(rypath_selective::name(o.selective_reuse))
         << ",\"selective_execution\":" << json_string(o.compact_selective ? "compact" : "mixed")
@@ -309,7 +310,10 @@ inline std::string measurement_report(const Options &o,
             << ",\"direct_collector_law\":" << f.effective.direct_collector_law
             << ",\"direct_collector_state_bytes\":" << f.effective.direct_collector_state_bytes
             << ",\"direct_residual_paths\":" << f.effective.direct_residual_paths;
-        out << ",\"mutation_cached_evaluations\":" << f.effective.mutation_cached_evaluations
+        out << ",\"effective_area_discovery\":"
+            << json_string(frame_area_discovery_name(f.effective.area_discovery))
+            << ",\"fresh_discovery_version\":" << f.effective.fresh_discovery_version
+            << ",\"mutation_cached_evaluations\":" << f.effective.mutation_cached_evaluations
             << ",\"primary_hit_cache_bytes\":" << f.effective.primary_hit_cache_bytes
             << ",\"primary_hit_eligible\":" << f.effective.primary_hit_counts[0]
             << ",\"primary_hit_reused_queries\":" << f.effective.primary_hit_counts[1]

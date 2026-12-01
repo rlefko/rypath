@@ -3,6 +3,7 @@
 #include "../src/contribution_wire.h"
 #include "../src/direct_split_shared.h"
 #include "../src/enhanced_decision_shared.h"
+#include "../src/enhanced_discovery_shared.h"
 #include "../src/enhanced_hybrid_state_shared.h"
 #include "../src/enhanced_path_shared.h"
 #include "../src/enhanced_resampling_decision_shared.h"
@@ -18,6 +19,11 @@ constant uint shade_role_specialization
     [[function_constant(rypath::wavefront_wire::enhanced_shade_role_constant)]];
 inline uint shade_role() {
     return is_function_constant_defined(shade_role_specialization) ? shade_role_specialization : 0u;
+}
+constant bool delta_unit_discovery
+    [[function_constant(rypath_enhanced_discovery::function_constant)]];
+inline bool delta_unit_discovery_enabled() {
+    return is_function_constant_defined(delta_unit_discovery) ? delta_unit_discovery : false;
 }
 constant bool direct_split_specialization
     [[function_constant(rypath::wavefront_wire::direct_split_constant)]];
@@ -56,6 +62,7 @@ static_assert(sizeof(State) == 292 && alignof(State) == 4, "Enhanced sidecar ABI
 static_assert(decision::maximum_random_words == ep::er::maximum_random_words,
               "Scaled selector entropy budget");
 static_assert(ep::null_slot == cw::enhanced_null_slot &&
+                  rypath_enhanced_discovery::canonical_law == ep::law_version &&
                   ep::law_version == cw::enhanced_discovery_law,
               "Enhanced law/tag agreement");
 inline bool pending_owned(const thread ew::Evaluation &e, uint pixels, uint pixel, bool fresh) {
@@ -250,8 +257,8 @@ struct Sink {
         reset_atom();
         state.arrival_probability = state.direct_probability = state.discovery.probability;
     }
-    bool continue_discovery(float4 beta, const thread rypath_bdpt::HeroTrack &track,
-                            uint depth) thread {
+    bool continue_discovery(float4 beta, const thread rypath_bdpt::HeroTrack &track, uint depth,
+                            bool connectible = true) thread {
         if (!fresh() || depth <= 1)
             return true;
         if (state.rr_cut || depth > 65 || state.failed) {
@@ -278,6 +285,10 @@ struct Sink {
                     desired = 1 - decision.termination;
             }
         }
+        desired = rypath_enhanced_discovery::desired(
+            delta_unit_discovery_enabled() ? rypath_enhanced_discovery::Policy::delta_unit
+                                           : rypath_enhanced_discovery::Policy::canonical,
+            connectible, desired);
         const auto gate = ep::prepare_gate(state.discovery, desired);
         const uint word =
             gate.threshold == (1u << 24)

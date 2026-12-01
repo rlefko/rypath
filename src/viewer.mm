@@ -409,6 +409,7 @@ class ViewerState {
                   << "Native wavefront; estimator=" << estimator_name()
                   << "; mutations=" << config.mutation_steps
                   << "; domain=" << frame_area_path_domain_name(config.area_path_domain)
+                  << "; discovery=" << frame_area_discovery_name(config.area_discovery)
                   << "; replay=" << frame_contribution_replay_name(config.contribution_replay)
                   << "; spatial=" << frame_spatial_mode_name(config.spatial_mode)
                   << "; history cap policy="
@@ -886,6 +887,7 @@ class ViewerState {
                  ? "adaptive"
                  : std::to_string(info.source.enhanced_history_cap)},
             {"rypath.area.canonical_law", std::to_string(info.source.canonical_transport_version)},
+            {"rypath.area.discovery_policy", frame_area_discovery_name(info.source.area_discovery)},
             {"rypath.area.discovery_law", std::to_string(info.source.fresh_discovery_version)},
             {"rypath.area.requested_mutation", frame_mutation_policy_name(options.mutation_policy)},
             {"rypath.area.requested_stencil", frame_area_stencil_name(options.area_stencil)},

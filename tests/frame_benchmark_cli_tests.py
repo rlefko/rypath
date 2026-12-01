@@ -15,6 +15,12 @@ def invoke(args, expected=1):
     return result
 
 help_text = invoke(["--help"], 0).stdout
+assert "--area-discovery canonical|delta-unit" in help_text
+for value in ("bad", "Delta-unit"):
+    result = invoke(["--demo", "--output", "x.json", "--area-discovery", value])
+    assert "area discovery must be canonical or delta-unit" in result.stderr
+result = invoke(["--demo", "--output", "x.json", "--area-discovery", "delta-unit"])
+assert "delta-unit discovery requires" in result.stderr
 assert "--selective-reuse full|eighth|quarter|half|guide" in help_text
 for value in ("invalid", "Quarter", ""):
     result = invoke(["--demo", "--output", "x.json", "--selective-reuse", value])

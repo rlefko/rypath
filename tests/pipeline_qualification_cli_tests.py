@@ -254,6 +254,7 @@ sys.exit(main(sys.argv[2:]))
 
 def qualification_checks(executable):
     help_result = run(executable, ["--help"])
+    assert "--area-discovery canonical|delta-unit" in help_result.stdout
     assert help_result.returncode == 0 and "reference-spp" in help_result.stdout
     assert "--selective-reuse full|eighth|quarter|half|guide" in help_result.stdout
     assert "--first-evaluation-seed-index N (default: 0)" in help_result.stdout
@@ -284,6 +285,9 @@ def qualification_checks(executable):
             base + ["--area-mutation-policy", "invalid"],
             base + ["--area-stencil", "invalid"],
             base + ["--area-path-domain", "invalid"],
+            base + ["--area-discovery", "bad"],
+            base + ["--area-discovery", "Delta-unit"],
+            base + ["--area-discovery", "delta-unit"],
             base + ["--area-spatial-mode", "invalid"],
             base + ["--area-spatial-mode", "stochastic-pairs"],
             base + ["--area-contribution-replay", "invalid"],

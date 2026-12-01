@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "coherent_film_jitter.hpp"
+#include "frame_session_test_access.hpp"
 #include "metal_execution.hpp"
 #include "metal_frame_access.hpp"
 #include "metal_reconstruction_access.hpp"
@@ -204,6 +205,50 @@ struct Gate {
         return command;
     }
 };
+void discovery_policy_isolation() {
+    auto scene = plane();
+    scene.spectral_transport = SpectralTransport::hero;
+    FrameConfig a;
+    a.width = a.height = 8;
+    a.capacity = 7;
+    a.seed = 197;
+    a.estimator = FrameEstimator::area_replay;
+    a.area_path_domain = FrameAreaPathDomain::enhanced;
+    a.mutation_steps = 0;
+    auto b = a;
+    b.area_discovery = FrameAreaDiscovery::delta_unit;
+    auto pair = FrameSessionTestAccess::build_shared_scene(scene, a, b);
+    require(pair.status == GeometryStatus::success && pair.shared_renderer, pair.diagnostic);
+    std::array<std::unique_ptr<Frame>, 2> frames;
+    for (unsigned i = 0; i < 2; ++i) {
+        auto result = pair.sessions[i]->submit({0, 0, {}});
+        require(result.status == GeometryStatus::success && result.frame, result.diagnostic);
+        frames[i] = std::move(result.frame);
+        require(frames[i]->wait().status == FrameStatus::complete,
+                "Discovery isolation source completes");
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        auto built =
+            build_reconstruction_stream(*frames[i], {.mode = ReconstructionMode::temporal});
+        require(built.status == GeometryStatus::success && built.stream, built.diagnostic);
+        auto first = built.stream->submit(*frames[i]);
+        require(first.status == GeometryStatus::success && first.frame, first.diagnostic);
+        require(first.frame->wait().status == ReconstructionStatus::complete,
+                "Initial policy reconstruction completes");
+        first.frame.reset();
+        auto rejected = built.stream->submit(*frames[i ^ 1]);
+        require(rejected.status == GeometryStatus::failure && !rejected.frame && !rejected.busy &&
+                    rejected.diagnostic.find("discovery policy") != std::string::npos,
+                "Shared renderer cannot bypass discovery-law history isolation");
+        auto repeated = built.stream->submit(*frames[i]);
+        require(repeated.status == GeometryStatus::success && repeated.frame, repeated.diagnostic);
+        const auto info = repeated.frame->wait();
+        require(info.status == ReconstructionStatus::complete && !info.history_reset,
+                "Rejected discovery policy leaves the valid stream history unchanged");
+    }
+    std::cout << "Same-AS reconstruction rejects both discovery-policy changes without consuming "
+                 "history\n";
+}
 void lifecycle(ReconstructionMode mode) {
     const auto scene = plane();
     auto owner = session(scene);
@@ -1176,7 +1221,8 @@ int main(int argc, char **argv) {
     if (argc != 2 ||
         (std::string_view(argv[1]) != "--raw" && std::string_view(argv[1]) != "--metalfx" &&
          std::string_view(argv[1]) != "--temporal" &&
-         std::string_view(argv[1]) != "--coherent-film")) {
+         std::string_view(argv[1]) != "--coherent-film" &&
+         std::string_view(argv[1]) != "--discovery-policy")) {
         std::cerr
             << "Usage: reconstruction_stream_tests --raw|--metalfx|--temporal|--coherent-film\n";
         return 1;
@@ -1184,11 +1230,16 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         try {
             const auto mode = std::string_view(argv[1]) == "--raw" ? ReconstructionMode::raw_rgb
-                              : std::string_view(argv[1]) == "--temporal"
+                              : (std::string_view(argv[1]) == "--temporal" ||
+                                 std::string_view(argv[1]) == "--discovery-policy")
                                   ? ReconstructionMode::temporal
                                   : ReconstructionMode::metalfx;
             if (const auto unavailable = availability(mode))
                 return unavailable;
+            if (std::string_view(argv[1]) == "--discovery-policy") {
+                discovery_policy_isolation();
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--coherent-film") {
                 coherent_word_contract();
                 coherent_jitter_guides(ReconstructionMode::temporal);
