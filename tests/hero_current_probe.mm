@@ -139,11 +139,14 @@ template <class T> id<MTLBuffer> upload(id<MTLDevice> device, const std::vector<
     need(b != nil, "Current hero fixture buffer");
     return b;
 }
-void finish(id<MTLCommandBuffer> command, id<MTLBuffer> output, unsigned count,
-            const std::string &label, bool preparation = false) {
+void complete_command(id<MTLCommandBuffer> command, const std::string &label) {
     [command commit];
     [command waitUntilCompleted];
     need(command.status == MTLCommandBufferStatusCompleted, label + ": " + why(command.error));
+}
+void finish(id<MTLCommandBuffer> command, id<MTLBuffer> output, unsigned count,
+            const std::string &label, bool preparation = false) {
+    complete_command(command, label);
     const auto *result = static_cast<const std::uint32_t *>(output.contents);
     for (unsigned i = 0; i < count; ++i) {
         if (result[i] == 0)
@@ -176,6 +179,14 @@ void finish(id<MTLCommandBuffer> command, id<MTLBuffer> output, unsigned count,
                                  detail);
     }
     need(result[count] == 0xa5a5a5a5u, label + " output guard");
+    if (preparation) {
+        need(output.length == 2 * (count + 1) * sizeof(std::uint32_t),
+             label + " completion strip allocation");
+        for (unsigned i = 0; i < count; ++i)
+            need(result[count + 1 + i] == 0x444f4e31u,
+                 label + " missing final comparison at case " + std::to_string(i));
+        need(result[2 * count + 1] == 0xa5a5a5a5u, label + " completion strip guard");
+    }
 }
 enum class Mode { all, preparation_only, sampling_only };
 int run(const char *path, Mode mode) {
@@ -353,30 +364,95 @@ int run(const char *path, Mode mode) {
     gp.node_count = 1;
     gp.knot_count = unsigned(knots.size());
     const unsigned count = 84;
-    auto state = pipeline(device, library, @"rypath_hero_current_preparation", true);
-    auto output = [device newBufferWithLength:(count + 1) * 4 options:MTLResourceStorageModeShared];
-    need(output != nil, "Current hero preparation output");
+    constexpr std::size_t guard = 256;
+    auto layout = [device newBufferWithLength:5 * sizeof(std::uint32_t)
+                                      options:MTLResourceStorageModeShared];
+    need(layout != nil, "Current hero preparation layout buffer");
+    std::memset(layout.contents, 0xa5, layout.length);
+    {
+        auto state = pipeline(device, library, @"rypath_hero_current_preparation_layout", true);
+        auto command = [queue commandBuffer];
+        auto encoder = [command computeCommandEncoder];
+        need(command && encoder, "Current hero preparation layout command");
+        [encoder setComputePipelineState:state];
+        [encoder setBuffer:layout offset:0 atIndex:0];
+        [encoder dispatchThreads:MTLSizeMake(2, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+        [encoder endEncoding];
+        complete_command(command, "Current hero preparation layout");
+    }
+    const auto *words = static_cast<const std::uint32_t *>(layout.contents);
+    const std::size_t stride = words[0], alignment = words[1];
+    need(stride > 0 && stride <= 65536 && alignment > 0 && alignment <= guard &&
+             (alignment & (alignment - 1)) == 0 && stride % alignment == 0 &&
+             guard % alignment == 0 && words[2] == count && words[3] == 1 &&
+             words[4] == 0xa5a5a5a5u,
+         "Current hero GPU-only preparation layout/guard contract");
+    need(stride <= (std::numeric_limits<std::size_t>::max() - 2 * guard) / count,
+         "Current hero preparation scratch size overflow");
+    auto scratch = [device newBufferWithLength:stride * count + 2 * guard
+                                       options:MTLResourceStorageModeShared];
+    auto output = [device newBufferWithLength:2 * (count + 1) * sizeof(std::uint32_t)
+                                      options:MTLResourceStorageModeShared];
+    need(scratch && output, "Current hero preparation scratch/output allocation");
+    std::memset(scratch.contents, 0xa5, scratch.length);
     std::memset(output.contents, 0xa5, output.length);
-    auto command = [queue commandBuffer];
-    auto encoder = [command computeCommandEncoder];
-    need(command && encoder, "Current hero preparation command");
-    [encoder setComputePipelineState:state];
-    [encoder setBuffer:output offset:0 atIndex:0];
-    [encoder setBuffer:material_buffer offset:0 atIndex:1];
-    [encoder setBuffer:data_buffer offset:0 atIndex:2];
-    [encoder setBuffer:knot_buffer offset:0 atIndex:3];
-    [encoder setBuffer:rgb offset:0 atIndex:4];
-    [encoder setBytes:&parameters length:sizeof(parameters) atIndex:5];
-    [encoder setBytes:&tp length:sizeof(tp) atIndex:6];
-    [encoder setBuffer:textures offset:0 atIndex:7];
-    [encoder setBuffer:levels offset:0 atIndex:8];
-    [encoder setBuffer:texels offset:0 atIndex:9];
-    [encoder setBuffer:nodes offset:0 atIndex:10];
-    [encoder setBytes:&gp length:sizeof(gp) atIndex:11];
-    [encoder dispatchThreads:MTLSizeMake(count + 1, 1, 1)
-        threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
-    [encoder endEncoding];
-    finish(command, output, count, "Current hero preparation", true);
+    std::cout << "Current hero preparation opaque GPU record: stride=" << stride
+              << "; alignment=" << alignment << "; count=" << count << std::endl;
+    const auto guards = [&] {
+        const auto *bytes = static_cast<const unsigned char *>(scratch.contents);
+        for (std::size_t i = 0; i < guard; ++i)
+            need(bytes[i] == 0xa5 && bytes[scratch.length - guard + i] == 0xa5,
+                 "Current hero preparation opaque scratch guard");
+        const auto *status = static_cast<const std::uint32_t *>(output.contents);
+        need(status[count] == 0xa5a5a5a5u && status[2 * count + 1] == 0xa5a5a5a5u,
+             "Current hero preparation status/completion guards");
+    };
+    const std::array<NSString *, 5> entries{
+        @"rypath_hero_current_preparation_legacy", @"rypath_hero_current_preparation_compact",
+        @"rypath_hero_current_preparation_compare", @"rypath_hero_current_preparation_future",
+        @"rypath_hero_current_preparation_compare"};
+    for (unsigned pass = 0; pass < entries.size(); ++pass) {
+        // Completion separates producer/consumer phases and releases compiler
+        // temporaries before the next PSO. All pointer-bearing opaque records
+        // and their backing table/RGB buffers remain alive through every pass.
+        @autoreleasepool {
+            auto state = pipeline(device, library, entries[pass], true);
+            auto command = [queue commandBuffer];
+            auto encoder = [command computeCommandEncoder];
+            need(command && encoder, "Current hero preparation phase command");
+            [encoder setComputePipelineState:state];
+            [encoder setBuffer:output offset:0 atIndex:0];
+            [encoder setBuffer:material_buffer offset:0 atIndex:1];
+            [encoder setBuffer:data_buffer offset:0 atIndex:2];
+            [encoder setBuffer:knot_buffer offset:0 atIndex:3];
+            [encoder setBuffer:rgb offset:0 atIndex:4];
+            [encoder setBytes:&parameters length:sizeof(parameters) atIndex:5];
+            [encoder setBytes:&tp length:sizeof(tp) atIndex:6];
+            [encoder setBuffer:textures offset:0 atIndex:7];
+            [encoder setBuffer:levels offset:0 atIndex:8];
+            [encoder setBuffer:texels offset:0 atIndex:9];
+            [encoder setBuffer:nodes offset:0 atIndex:10];
+            [encoder setBytes:&gp length:sizeof(gp) atIndex:11];
+            [encoder setBuffer:scratch offset:guard atIndex:12];
+            const std::uint32_t after = pass == 4;
+            [encoder setBytes:&after length:sizeof(after) atIndex:13];
+            // Prepared measured/Fourier records contain pointers into data and
+            // RGB. Explicit residency is required when the comparison consumes
+            // those pointers through scratch rather than a direct argument.
+            for (auto resource :
+                 {material_buffer, data_buffer, knot_buffer, rgb, textures, levels, texels, nodes})
+                [encoder useResource:resource usage:MTLResourceUsageRead];
+            [encoder dispatchThreads:MTLSizeMake(count + 1, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+            [encoder endEncoding];
+            const auto label = "Current hero preparation phase " + std::to_string(pass);
+            if (pass == 4)
+                finish(command, output, count, label, true);
+            else
+                complete_command(command, label);
+            guards();
+        }
+    }
     std::cout << "Current hero preparation passed: cases=" << count << std::endl;
     if (mode == Mode::all)
         std::cout
