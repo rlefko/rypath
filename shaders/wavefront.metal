@@ -486,8 +486,13 @@ inline device uint *wavefront_route_queue(constant WavefrontArguments &a, uint c
 }
 kernel void rypath_wavefront_reset_routes_v1(constant WavefrontArguments &a [[buffer(1)]],
                                              uint lane [[thread_position_in_grid]]) {
-    if (lane < 3u)
-        atomic_store_explicit(&wavefront_routes(a)->counts[lane], 0u, memory_order_relaxed);
+    if (lane >= 3u)
+        return;
+    auto routes = wavefront_routes(a);
+    atomic_store_explicit(&routes->counts[lane], 0u, memory_order_relaxed);
+    // A failed partition can skip finish_routes. Metal reads the indirect size
+    // before the shading lane can observe the sticky failure or empty count.
+    wavefront_dispatch(&routes->dispatch[lane], 0u, 1u);
 }
 kernel void rypath_wavefront_bin_routes_v1(constant WavefrontArguments &a [[buffer(1)]],
                                            uint lane [[thread_position_in_grid]]) {

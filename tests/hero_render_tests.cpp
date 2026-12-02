@@ -2061,6 +2061,7 @@ void enhanced_atlas_mean_controls() {
     }
 }
 void enhanced_shade_role_controls(bool route_classes) {
+    std::array<std::uint64_t, 3> imported{};
     for (unsigned fixture = 0; fixture < 2; ++fixture) {
         auto scene = fixture == 0 ? enhanced_cavity() : dispersive();
         for (const auto replay : {FrameContributionReplay::full, FrameContributionReplay::prefix}) {
@@ -2075,6 +2076,7 @@ void enhanced_shade_role_controls(bool route_classes) {
             off.contribution_replay = replay;
             off.cache_temporal_evaluations = false;
             off.compact_enhanced_pairs = true;
+            off.profile_stages = route_classes;
             auto on = off;
             on.enhanced_shade_roles = true;
             on.route_replay_classes = route_classes;
@@ -2091,6 +2093,11 @@ void enhanced_shade_role_controls(bool route_classes) {
                 const auto b =
                     enhanced_capture(*pair.sessions[1], on, scene.max_depth, frame, sample);
                 exact(a.image, b.image);
+                for (const auto &pass : b.info.path_work.passes) {
+                    if (pass.imports.available)
+                        for (std::size_t i = 0; i < imported.size(); ++i)
+                            imported[i] += pass.imports.categories[i];
+                }
                 need(!a.info.routed_replay_classes && b.info.routed_replay_classes == route_classes,
                      "Routed shader capability receipt");
                 need(a.info.completed_samples == b.info.completed_samples &&
@@ -2106,6 +2113,11 @@ void enhanced_shade_role_controls(bool route_classes) {
             std::cout << "shade_roles fixture=" << fixture << " replay=" << unsigned(replay)
                       << " exact raw/history/records passed" << std::endl;
         }
+    }
+    if (route_classes) {
+        std::cout << "Routed imports generic=" << imported[0] << " endpoint=" << imported[1]
+                  << " interior=" << imported[2] << std::endl;
+        need(imported[0] && imported[1] && imported[2], "Exercise every imported shader class");
     }
 }
 void enhanced_atlas_controls() {

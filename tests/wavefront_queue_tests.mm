@@ -54,6 +54,39 @@ void require(bool value, const std::string &why) {
     if (!value)
         throw std::runtime_error(why);
 }
+void check_empty_route_dispatch(id<MTLDevice> device, id<MTLLibrary> library,
+                                id<MTLCommandQueue> queue) {
+    std::string why;
+    auto pipeline = metal::load_pipeline(device, library, @"rypath_wavefront_reset_routes_v1", why);
+    auto function = [library newFunctionWithName:@"rypath_wavefront_reset_routes_v1"];
+    auto layout = [function newArgumentEncoderWithBufferIndex:1];
+    auto arguments = [device newBufferWithLength:layout.encodedLength
+                                         options:MTLResourceStorageModeShared];
+    auto buffer = [device newBufferWithLength:sizeof(wf::ReplayRoutes)
+                                      options:MTLResourceStorageModeShared];
+    require(pipeline && layout && arguments && buffer, "Route reset setup: " + why);
+    std::memset(buffer.contents, 0xff, sizeof(wf::ReplayRoutes));
+    [layout setArgumentBuffer:arguments offset:0];
+    [layout setBuffer:buffer offset:0 atIndex:wf::current_dispatch_id];
+    auto command = [queue commandBuffer];
+    auto encoder = [command computeCommandEncoder];
+    [encoder setComputePipelineState:pipeline];
+    [encoder setBuffer:arguments offset:0 atIndex:1];
+    [encoder useResource:buffer usage:MTLResourceUsageWrite];
+    [encoder dispatchThreads:MTLSizeMake(3, 1, 1) threadsPerThreadgroup:MTLSizeMake(3, 1, 1)];
+    [encoder endEncoding];
+    [command commit];
+    [command waitUntilCompleted];
+    require(command.status == MTLCommandBufferStatusCompleted, "Route reset did not complete");
+    const auto &routes = *static_cast<const wf::ReplayRoutes *>(buffer.contents);
+    require(routes.current.x == 0xffffffffu && routes.current.y == 0xffffffffu &&
+                routes.current.z == 0xffffffffu,
+            "Route reset changed the live queue dispatch");
+    for (unsigned i = 0; i < 3; ++i)
+        require(!routes.counts[i] && routes.dispatch[i].x == 1 && routes.dispatch[i].y == 1 &&
+                    routes.dispatch[i].z == 1,
+                "Failed partition must leave bounded indirect dimensions");
+}
 void area_disabled_wire(id<MTLDevice> device, id<MTLLibrary> library, id<MTLCommandQueue> queue) {
     std::string why;
     auto contract_pipeline =
@@ -2738,6 +2771,7 @@ int run(const std::filesystem::path &path, bool adaptive_only = false) {
     }
     auto queue = [device newCommandQueue];
     require(queue != nil && arguments != nil, "Queue fault test command resources");
+    check_empty_route_dispatch(device, library, queue);
     area_disabled_wire(device, library, queue);
     const wf::Config config{4, 2, 0, render_wire::pbrt_model, 32, 0, 1, 0, 0, 0, 0.f, 0, 0,
                             0, 0, 0};
