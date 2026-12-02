@@ -5634,10 +5634,16 @@ struct FrameSession::Impl {
                         generic(programs->reset_routes, 3, false, "replay.clear");
                         generic(programs->bin_routes, 0, true, "replay.partition", true);
                         generic(programs->finish_routes, 1, false, "replay.dispatch");
-                        const char *labels[] = {"replay.generic", "replay.endpoint",
-                                                "replay.interior"};
+                        static constexpr const char *labels[][3] = {
+                            {"spatial.generic", "spatial.endpoint", "spatial.interior"},
+                            {"temporal.generic", "temporal.endpoint", "temporal.interior"},
+                            {"mutation.generic", "mutation.endpoint", "mutation.interior"}};
+                        const unsigned pass =
+                            area_leaf == 1 || area_leaf == area_wire::temporal_reverse_config ? 1u
+                            : area_leaf >= area_wire::mutation_config_begin                   ? 2u
+                                                                                              : 0u;
                         for (unsigned category = 0; category < 3; ++category)
-                            full(programs->class_shade[category], nil, labels[category],
+                            full(programs->class_shade[category], nil, labels[pass][category],
                                  sizeof(wavefront_wire::DispatchArguments) * (category + 1u));
                     } else {
                         const auto shade = programs->imported_shade && area_leaf != 0
