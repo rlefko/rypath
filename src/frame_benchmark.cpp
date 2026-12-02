@@ -1047,6 +1047,7 @@ struct Observation : rypath::FrameStatisticsSample {
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
+    bool routed_replay_classes = false;
     std::uint64_t direct_residual_paths = 0;
     std::uint32_t enhanced_history_cap = 0;
     rypath::FrameHistoryCapPolicy history_cap_policy = rypath::FrameHistoryCapPolicy::fixed;
@@ -1731,6 +1732,7 @@ struct Report {
                 << ",\"fresh_direct_collector\":" << (f.fresh_direct_collector ? "true" : "false")
                 << ",\"direct_collector_law\":" << (f.fresh_direct_collector ? 1u : 0u)
                 << ",\"direct_collector_state_bytes\":" << (f.fresh_direct_collector ? 48u : 0u)
+                << ",\"routed_replay_classes\":" << (f.routed_replay_classes ? "true" : "false")
                 << ",\"direct_residual_paths\":" << f.direct_residual_paths
                 << ",\"area_reuse\":" << quote(rypath::frame_area_reuse_name(f.area_reuse))
                 << ",\"selective_reuse\":" << quote(rypath_selective::name(f.selective_reuse))
@@ -2572,6 +2574,7 @@ int run(const Options &options) {
                     observation.enhanced_direct_split = info.enhanced_direct_split;
                     observation.compact_direct_residual = info.compact_direct_residual;
                     observation.fresh_direct_collector = info.fresh_direct_collector;
+                    observation.routed_replay_classes = info.routed_replay_classes;
                     observation.direct_residual_paths = info.direct_residual_paths;
                     observation.enhanced_history_cap = info.enhanced_history_cap;
                     observation.history_cap_policy = info.history_cap_policy;

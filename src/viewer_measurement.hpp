@@ -180,7 +180,7 @@ inline std::string measurement_report(const Options &o,
         << ",\"requested_direct_continuation\":"
         << json_string(rypath::frame_direct_continuation_name(o.compact_direct_residual,
                                                               o.fresh_direct_collector))
-        << ",\"route_replay_classes\":" << (o.route_replay_classes ? "true" : "false")
+        << ",\"requested_route_replay_classes\":" << (o.route_replay_classes ? "true" : "false")
         << ",\"requested_enhanced_shade_roles\":" << (o.enhanced_shade_roles ? "true" : "false")
         << ",\"requested_exact_mutation_reuse\":" << (o.exact_mutation_reuse ? "true" : "false")
         << ",\"requested_primary_hit_reuse\":" << (o.primary_hit_reuse ? "true" : "false")
@@ -302,6 +302,8 @@ inline std::string measurement_report(const Options &o,
             << ",\"selective_pair_pixels\":" << f.effective.selective_pair_pixels
             << ",\"selective_pt_paths\":" << f.effective.selective_pt_paths
             << ",\"selective_area_paths\":" << f.effective.selective_area_paths
+            << ",\"routed_replay_classes\":"
+            << (f.effective.routed_replay_classes ? "true" : "false")
             << ",\"area_direct_split\":" << (f.effective.enhanced_direct_split ? "true" : "false")
             << ",\"direct_continuation\":"
             << json_string(rypath::frame_direct_continuation_name(
