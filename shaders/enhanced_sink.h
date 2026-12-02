@@ -17,6 +17,12 @@ namespace rypath_enhanced_runtime {
 // The host selects this at the existing whole-leaf dispatch boundary.
 constant uint shade_role_specialization
     [[function_constant(rypath::wavefront_wire::enhanced_shade_role_constant)]];
+constant uint replay_route_specialization
+    [[function_constant(rypath::wavefront_wire::replay_route_constant)]];
+inline uint replay_route() {
+    return is_function_constant_defined(replay_route_specialization) ? replay_route_specialization
+                                                                     : 0u;
+}
 inline uint shade_role() {
     return is_function_constant_defined(shade_role_specialization) ? shade_role_specialization : 0u;
 }
@@ -240,7 +246,11 @@ struct Sink {
         }
         return record;
     }
-    ew::Record support_record() thread { return imported_record(); }
+    ew::Record support_record() thread {
+        // Admission has validated the entire canonical generic record for this
+        // owner. The target still scans for an earlier eligible pivot.
+        return replay_route() == 1u ? ew::empty_record() : imported_record();
+    }
     bool fresh() const thread {
         return shade_role() == 1u || (shade_role() == 0u && state.requested_slot == ep::fresh_slot);
     }

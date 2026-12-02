@@ -25,6 +25,7 @@ struct Options {
     FrameAreaPathDomain area_path_domain = FrameAreaPathDomain::summed;
     FrameAreaDiscovery area_discovery = FrameAreaDiscovery::canonical;
     FrameContributionReplay contribution_replay = FrameContributionReplay::full;
+    bool route_replay_classes = FrameConfig{}.route_replay_classes;
     bool enhanced_shade_roles = FrameConfig{}.enhanced_shade_roles;
     bool exact_mutation_reuse = FrameConfig{}.exact_mutation_reuse;
     bool primary_hit_reuse = FrameConfig{}.primary_hit_reuse;

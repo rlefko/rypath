@@ -63,10 +63,13 @@ inline bool valid_frame_qualification_identity(const FrameConfig &c, const Frame
         f.selective_area_pixels > n || f.selective_pair_pixels > f.selective_area_pixels ||
         (f.selective_pair_pixels & 1u))
         return fail("Qualification selective routing/count mismatch");
+    if (f.routed_replay_classes != c.route_replay_classes)
+        return fail("Qualification replay class routing mismatch");
     const bool suffix = enhanced && c.contribution_replay == FrameContributionReplay::prefix &&
                         c.enhanced_suffix_cache && c.area_reuse == FrameAreaReuse::full;
     const bool compact =
-        enhanced && wavefront && (c.compact_enhanced_pairs || c.exact_mutation_reuse);
+        enhanced && wavefront &&
+        (c.compact_enhanced_pairs || c.exact_mutation_reuse || c.route_replay_classes);
     const bool motion =
         enhanced && wavefront &&
         (c.enhanced_temporal_reprojection ||

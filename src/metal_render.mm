@@ -149,7 +149,8 @@ bool frame_pair_compaction_enabled(const FrameConfig &config) {
     return config.execution == FrameExecution::wavefront &&
            config.estimator == FrameEstimator::area_replay &&
            config.area_path_domain == FrameAreaPathDomain::enhanced &&
-           (config.compact_enhanced_pairs || config.exact_mutation_reuse);
+           (config.compact_enhanced_pairs || config.exact_mutation_reuse ||
+            config.route_replay_classes);
 }
 bool frame_motion_enabled(const FrameConfig &config) {
     return config.execution == FrameExecution::wavefront &&
@@ -2343,6 +2344,8 @@ struct FrameWavefrontPrograms {
     id<MTLComputePipelineState> reset = nil, initialize = nil, trace = nil, shade = nil;
     id<MTLComputePipelineState> direct_residual_shade = nil, direct_fresh_shade = nil;
     id<MTLComputePipelineState> imported_shade = nil;
+    id<MTLComputePipelineState> class_shade[3]{};
+    id<MTLComputePipelineState> reset_routes = nil, bin_routes = nil, finish_routes = nil;
     id<MTLComputePipelineState> prepare_refill = nil, refill = nil, advance = nil;
     id<MTLComputePipelineState> admit_all_pixels = nil, finalize_admission = nil;
     id<MTLIntersectionFunctionTable> trace_table = nil, shade_table = nil;
@@ -3486,6 +3489,17 @@ struct FrameSession::Impl {
         const auto load_count = [&](NSString *name) {
             return metal::load_pipeline(r.device, library, name, error, nil, count_constants);
         };
+        if (config.route_replay_classes) {
+            const std::uint32_t classify_owner = 1;
+            [count_constants setConstantValue:&classify_owner
+                                         type:MTLDataTypeUInt
+                                      atIndex:wavefront_wire::replay_route_constant];
+            wavefront->reset_routes = load(@"rypath_wavefront_reset_routes_v1");
+            wavefront->bin_routes = load(@"rypath_wavefront_bin_routes_v1");
+            wavefront->finish_routes = load(@"rypath_wavefront_finish_routes_v1");
+            if (!wavefront->reset_routes || !wavefront->bin_routes || !wavefront->finish_routes)
+                return error;
+        }
         wavefront->reset = load_count(@"rypath_wavefront_reset");
         if (wavefront->reset == nil)
             return error;
@@ -3527,7 +3541,7 @@ struct FrameSession::Impl {
                     return error;
             }
         }
-        if (config.enhanced_shade_roles) {
+        if (config.enhanced_shade_roles || config.route_replay_classes) {
             bool capable = false;
             for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary
                      .allValues)
@@ -3545,11 +3559,32 @@ struct FrameSession::Impl {
             [imported_constants setConstantValue:&imported_role
                                             type:MTLDataTypeUInt
                                          atIndex:wavefront_wire::enhanced_shade_role_constant];
-            wavefront->imported_shade =
-                metal::load_pipeline(r.device, library, shade_entry, error, intersection,
-                                     imported_constants, config.shade_max_threads);
-            if (wavefront->imported_shade == nil)
-                return error;
+            if (config.route_replay_classes) {
+                bool supports_routes = false;
+                for (MTLFunctionConstant *value in leaf_declaration.functionConstantsDictionary
+                         .allValues)
+                    supports_routes |= value.index == wavefront_wire::replay_route_constant &&
+                                       value.type == MTLDataTypeUInt;
+                if (!supports_routes)
+                    return "Selected shade kernel lacks replay routing; rebuild metallib";
+                for (std::uint32_t route = 1; route <= 3; ++route) {
+                    [imported_constants setConstantValue:&route
+                                                    type:MTLDataTypeUInt
+                                                 atIndex:wavefront_wire::replay_route_constant];
+                    auto pipeline =
+                        metal::load_pipeline(r.device, library, shade_entry, error, intersection,
+                                             imported_constants, config.shade_max_threads);
+                    if (!pipeline)
+                        return error;
+                    wavefront->class_shade[route - 1] = pipeline;
+                }
+            } else {
+                wavefront->imported_shade =
+                    metal::load_pipeline(r.device, library, shade_entry, error, intersection,
+                                         imported_constants, config.shade_max_threads);
+                if (!wavefront->imported_shade)
+                    return error;
+            }
         }
         wavefront->shade = metal::load_pipeline(r.device, library, shade_entry, error, intersection,
                                                 transport_constants, config.shade_max_threads);
@@ -3616,6 +3651,8 @@ struct FrameSession::Impl {
         for (auto pipeline :
              {wavefront->reset, wavefront->initialize, wavefront->trace, wavefront->shade,
               wavefront->direct_residual_shade, wavefront->direct_fresh_shade,
+              wavefront->class_shade[0], wavefront->class_shade[1], wavefront->class_shade[2],
+              wavefront->reset_routes, wavefront->bin_routes, wavefront->finish_routes,
               wavefront->imported_shade, wavefront->prepare_refill, wavefront->refill,
               wavefront->advance, wavefront->admit_all_pixels, wavefront->finalize_admission})
             if (pipeline != nil && config.group_width > metal::group_width(r.device, pipeline))
@@ -3657,11 +3694,13 @@ struct FrameSession::Impl {
             (frame_pair_compaction_enabled(config) || frame_selective_compact(config)) ? done_bytes
                                                                                        : 16;
         const auto argument_bytes = wavefront->argument_encoder.encodedLength;
-        slot_bytes = 2 * raw_bytes + done_bytes + state_allocation + 16 +
-                     3 * std::uint64_t(config.capacity) * sizeof(std::uint32_t) +
-                     sizeof(wavefront_wire::Config) + sizeof(wavefront_wire::Counters) +
-                     2 * sizeof(wavefront_wire::DispatchArguments) + 2 * argument_bytes +
-                     r.graph_nodes.length + r.surface_transforms.length;
+        slot_bytes =
+            2 * raw_bytes + done_bytes + state_allocation + 16 +
+            3 * std::uint64_t(config.capacity) * sizeof(std::uint32_t) +
+            sizeof(wavefront_wire::Config) + sizeof(wavefront_wire::Counters) +
+            wavefront_wire::dispatch_storage_bytes(config.capacity, config.route_replay_classes) +
+            sizeof(wavefront_wire::DispatchArguments) + 2 * argument_bytes + r.graph_nodes.length +
+            r.surface_transforms.length;
         const auto primary_bytes =
             config.primary_hit_reuse
                 ? std::uint64_t(config.width) * config.height * sizeof(primary_hit_wire::Entry)
@@ -4447,7 +4486,8 @@ struct FrameSession::Impl {
             !allocate(b.free_slots, std::size_t(config.capacity) * 4) ||
             !allocate(b.counters, sizeof(wavefront_wire::Counters), true) ||
             !allocate(b.done, std::size_t(config.width) * config.height * 4) ||
-            !allocate(b.current_dispatch, sizeof(wavefront_wire::DispatchArguments)) ||
+            !allocate(b.current_dispatch, wavefront_wire::dispatch_storage_bytes(
+                                              config.capacity, config.route_replay_classes)) ||
             !allocate(b.refill_dispatch, sizeof(wavefront_wire::DispatchArguments)) ||
             !allocate(b.arguments[0], wavefront->argument_encoder.encodedLength, true) ||
             !allocate(b.arguments[1], wavefront->argument_encoder.encodedLength, true))
@@ -5325,7 +5365,8 @@ struct FrameSession::Impl {
                     [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
                 };
                 const auto generic = [&](id<MTLComputePipelineState> pipeline, NSUInteger count,
-                                         bool indirect, const char *label) {
+                                         bool indirect, const char *label,
+                                         bool use_current = false) {
                     if (stages && !stages->begin(command, encoder, label))
                         return;
                     [encoder setComputePipelineState:pipeline];
@@ -5337,7 +5378,8 @@ struct FrameSession::Impl {
                     [encoder setBuffer:r.sampling_tables offset:0 atIndex:12];
                     if (indirect)
                         [encoder
-                            dispatchThreadgroupsWithIndirectBuffer:b.refill_dispatch
+                            dispatchThreadgroupsWithIndirectBuffer:(use_current ? b.current_dispatch
+                                                                                : b.refill_dispatch)
                                               indirectBufferOffset:0
                                              threadsPerThreadgroup:MTLSizeMake(config.group_width,
                                                                                1, 1)];
@@ -5350,14 +5392,15 @@ struct FrameSession::Impl {
                     barrier();
                 };
                 const auto full = [&](id<MTLComputePipelineState> pipeline,
-                                      id<MTLIntersectionFunctionTable> table, const char *label) {
+                                      id<MTLIntersectionFunctionTable> table, const char *label,
+                                      NSUInteger offset = 0) {
                     if (stages && !stages->begin(command, encoder, label))
                         return;
                     [encoder setComputePipelineState:pipeline];
                     r.bind(encoder, evaluation_parameters, evaluation_texture, b.arguments[variant],
                            evaluation_graph, evaluation_surfaces, true, table);
                     [encoder dispatchThreadgroupsWithIndirectBuffer:b.current_dispatch
-                                               indirectBufferOffset:0
+                                               indirectBufferOffset:offset
                                               threadsPerThreadgroup:MTLSizeMake(config.group_width,
                                                                                 1, 1)];
                     if (stages)
@@ -5587,7 +5630,22 @@ struct FrameSession::Impl {
                              "wavefront.direct_residual_shade");
                     if (programs->direct_fresh_shade && area_leaf == 0)
                         full(programs->direct_fresh_shade, nil, "wavefront.direct_fresh_shade");
-                    else {
+                    else if (programs->reset_routes && area_leaf != 0) {
+                        generic(programs->reset_routes, 3, false, "replay.clear");
+                        generic(programs->bin_routes, 0, true, "replay.partition", true);
+                        generic(programs->finish_routes, 1, false, "replay.dispatch");
+                        static constexpr const char *labels[][3] = {
+                            {"spatial.generic", "spatial.endpoint", "spatial.interior"},
+                            {"temporal.generic", "temporal.endpoint", "temporal.interior"},
+                            {"mutation.generic", "mutation.endpoint", "mutation.interior"}};
+                        const unsigned pass =
+                            area_leaf == 1 || area_leaf == area_wire::temporal_reverse_config ? 1u
+                            : area_leaf >= area_wire::mutation_config_begin                   ? 2u
+                                                                                              : 0u;
+                        for (unsigned category = 0; category < 3; ++category)
+                            full(programs->class_shade[category], nil, labels[pass][category],
+                                 sizeof(wavefront_wire::DispatchArguments) * (category + 1u));
+                    } else {
                         const auto shade = programs->imported_shade && area_leaf != 0
                                                ? programs->imported_shade
                                                : programs->shade;
@@ -5912,6 +5970,7 @@ FrameSubmitResult FrameSession::submit(const FrameRequest &request) {
                 ? frame_temporal_reuse_cap(c.estimator, c.area_reuse, c.enhanced_history_cap)
                 : 0u;
         frame->info.enhanced_suffix_cache = frame_suffix_cache_enabled(c);
+        frame->info.routed_replay_classes = c.route_replay_classes;
         frame->info.enhanced_pair_compaction = frame_pair_compaction_enabled(c);
         frame->info.primary_hit_cache_bytes =
             c.primary_hit_reuse ? 2ull * c.width * c.height * sizeof(primary_hit_wire::Entry) : 0;
@@ -6390,7 +6449,8 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
         result.diagnostic = "Invalid frame estimator";
         return result;
     }
-    if ((config.enhanced_shade_roles || config.shade_max_threads != 0) &&
+    if ((config.route_replay_classes || config.enhanced_shade_roles ||
+         config.shade_max_threads != 0) &&
         (config.execution != FrameExecution::wavefront ||
          config.estimator != FrameEstimator::area_replay ||
          config.area_path_domain != FrameAreaPathDomain::enhanced ||
@@ -6400,6 +6460,11 @@ FrameSessionBuildResult build_frame_session(const RenderScene &scene, const Fram
         result.diagnostic =
             "Shade role/thread specialization requires packed one-event full-domain "
             "Enhanced wavefront Area without compact direct continuation";
+        return result;
+    }
+    if (config.route_replay_classes &&
+        (config.area_reuse != FrameAreaReuse::full || config.enhanced_direct_split)) {
+        result.diagnostic = "Replay class routing requires full unsplit Enhanced Area reuse";
         return result;
     }
     if (config.shade_max_threads &&

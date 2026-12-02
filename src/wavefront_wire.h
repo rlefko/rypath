@@ -23,6 +23,7 @@ enum : Word {
     enhanced_shade_role_constant = 39,
     direct_fresh_constant = 40,
     selective_direct_fresh_constant = 44,
+    replay_route_constant = 50,
     import_categories_constant = 46
 };
 enum Failure : Word {
@@ -101,6 +102,20 @@ struct Counters {
 struct DispatchArguments {
     Word x, y, z;
 };
+// Routed execution extends the ordinary indirect-dispatch allocation. The first
+// twelve bytes keep their original meaning. Per-slot labels follow the header,
+// then one capacity-sized slot list for each nonnull chart class.
+struct ReplayRoutes {
+    DispatchArguments current;
+    DispatchArguments dispatch[3];
+    Counter counts[3];
+};
+static_assert(sizeof(ReplayRoutes) == 60 && __builtin_offsetof(ReplayRoutes, dispatch) == 12,
+              "Replay route dispatch ABI");
+inline size_t dispatch_storage_bytes(Word capacity, bool routed) {
+    return routed ? sizeof(ReplayRoutes) + size_t(4) * capacity * sizeof(Word)
+                  : sizeof(DispatchArguments);
+}
 struct Contract {
     Word version, scalar_bytes, scalar_alignment, packet_bytes;
     Word packet_alignment, config_bytes, counters_bytes, dispatch_bytes;

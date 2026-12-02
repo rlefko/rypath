@@ -16,7 +16,7 @@ if (rypath_bdpt::hero_enabled(p)) {
 }
 #else
 uint slot;
-if (!wavefront_slot(a, lane, slot))
+if (!wavefront_shade_slot(a, lane, slot))
     return;
 #if RYPATH_PACKET_SHADE_HERO && !RYPATH_PACKET_SHADE_SEPARATED
 if (wavefront_enhanced() &&

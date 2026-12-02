@@ -2060,7 +2060,8 @@ void enhanced_atlas_mean_controls() {
              "Independent-seed reciprocal/paired raw mean smoke gate");
     }
 }
-void enhanced_shade_role_controls() {
+void enhanced_shade_role_controls(bool route_classes) {
+    std::array<std::uint64_t, 3> imported{};
     for (unsigned fixture = 0; fixture < 2; ++fixture) {
         auto scene = fixture == 0 ? enhanced_cavity() : dispersive();
         for (const auto replay : {FrameContributionReplay::full, FrameContributionReplay::prefix}) {
@@ -2075,8 +2076,11 @@ void enhanced_shade_role_controls() {
             off.contribution_replay = replay;
             off.cache_temporal_evaluations = false;
             off.compact_enhanced_pairs = true;
+            off.profile_stages = route_classes;
             auto on = off;
             on.enhanced_shade_roles = true;
+            on.route_replay_classes = route_classes;
+            on.compact_enhanced_pairs = !route_classes; // Routing also admits structural nulls.
             on.shade_max_threads = 64;
             auto pair = FrameSessionTestAccess::build_shared_scene(scene, off, on);
             need(pair.status == GeometryStatus::success && pair.shared_renderer &&
@@ -2089,6 +2093,13 @@ void enhanced_shade_role_controls() {
                 const auto b =
                     enhanced_capture(*pair.sessions[1], on, scene.max_depth, frame, sample);
                 exact(a.image, b.image);
+                for (const auto &pass : b.info.path_work.passes) {
+                    if (pass.imports.available)
+                        for (std::size_t i = 0; i < imported.size(); ++i)
+                            imported[i] += pass.imports.categories[i];
+                }
+                need(!a.info.routed_replay_classes && b.info.routed_replay_classes == route_classes,
+                     "Routed shader capability receipt");
                 need(a.info.completed_samples == b.info.completed_samples &&
                          a.info.completed_evaluations == b.info.completed_evaluations &&
                          a.info.mutation_accepts == b.info.mutation_accepts &&
@@ -2102,6 +2113,11 @@ void enhanced_shade_role_controls() {
             std::cout << "shade_roles fixture=" << fixture << " replay=" << unsigned(replay)
                       << " exact raw/history/records passed" << std::endl;
         }
+    }
+    if (route_classes) {
+        std::cout << "Routed imports generic=" << imported[0] << " endpoint=" << imported[1]
+                  << " interior=" << imported[2] << std::endl;
+        need(imported[0] && imported[1] && imported[2], "Exercise every imported shader class");
     }
 }
 void enhanced_atlas_controls() {
@@ -3776,6 +3792,8 @@ void direct_collector_camera_controls() {
 
 int main(int argc, char **argv) {
     try {
+        const bool route_classes =
+            argc == 2 && std::string_view(argv[1]) == "--route-replay-classes";
         const bool shade_roles = argc == 2 && std::string_view(argv[1]) == "--enhanced-shade-roles";
         const bool collector = argc == 2 && std::string_view(argv[1]) == "--direct-collector";
         const bool collector_boundaries =
@@ -3801,11 +3819,12 @@ int main(int argc, char **argv) {
         const bool spatial_imports = argc == 2 && std::string_view(argv[1]) == "--spatial-imports";
         const bool enhanced_suffix = argc == 2 && std::string_view(argv[1]) == "--enhanced-suffix";
         const bool enhanced_hybrid = argc == 2 && std::string_view(argv[1]) == "--enhanced-hybrid";
-        need(argc == 1 || shade_roles || collector || collector_boundaries || direct_boundaries ||
-                 compact_direct || direct_split || adaptive_cap || event_counts ||
-                 contribution_only || enhanced_only || enhanced_nee || enhanced_hybrid ||
-                 enhanced_suffix || enhanced_pairs || enhanced_motion || enhanced_atlas ||
-                 enhanced_duplication || enhanced_fresh || spatial_imports || delta_discovery,
+        need(argc == 1 || route_classes || shade_roles || collector || collector_boundaries ||
+                 direct_boundaries || compact_direct || direct_split || adaptive_cap ||
+                 event_counts || contribution_only || enhanced_only || enhanced_nee ||
+                 enhanced_hybrid || enhanced_suffix || enhanced_pairs || enhanced_motion ||
+                 enhanced_atlas || enhanced_duplication || enhanced_fresh || spatial_imports ||
+                 delta_discovery,
              "Expected optional --contribution-only, --enhanced, --enhanced-nee or "
              "--enhanced-hybrid, --enhanced-suffix, --enhanced-pairs, --enhanced-motion or "
              "--enhanced-atlas, --enhanced-duplication or --event-counts");
@@ -3824,8 +3843,8 @@ int main(int argc, char **argv) {
         need(capability.status == GeometryStatus::success && capability.scene,
              capability.diagnostic);
         capability.scene.reset();
-        if (shade_roles) {
-            enhanced_shade_role_controls();
+        if (route_classes || shade_roles) {
+            enhanced_shade_role_controls(route_classes);
             return 0;
         }
         if (collector_boundaries) {

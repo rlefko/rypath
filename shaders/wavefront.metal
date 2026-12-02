@@ -475,6 +475,77 @@ inline bool wavefront_parameters(constant WavefrontArguments &a, constant wire::
     }
     return !wavefront_failed(a);
 }
+inline device wf::ReplayRoutes *wavefront_routes(constant WavefrontArguments &a) {
+    return reinterpret_cast<device wf::ReplayRoutes *>(a.current_dispatch);
+}
+inline device uint *wavefront_route_labels(constant WavefrontArguments &a) {
+    return reinterpret_cast<device uint *>(wavefront_routes(a) + 1);
+}
+inline device uint *wavefront_route_queue(constant WavefrontArguments &a, uint category) {
+    return wavefront_route_labels(a) + ulong(category + 1u) * a.config->capacity;
+}
+kernel void rypath_wavefront_reset_routes_v1(constant WavefrontArguments &a [[buffer(1)]],
+                                             uint lane [[thread_position_in_grid]]) {
+    if (lane >= 3u)
+        return;
+    auto routes = wavefront_routes(a);
+    atomic_store_explicit(&routes->counts[lane], 0u, memory_order_relaxed);
+    // A failed partition can skip finish_routes. Metal reads the indirect size
+    // before the shading lane can observe the sticky failure or empty count.
+    wavefront_dispatch(&routes->dispatch[lane], 0u, 1u);
+}
+kernel void rypath_wavefront_bin_routes_v1(constant WavefrontArguments &a [[buffer(1)]],
+                                           uint lane [[thread_position_in_grid]]) {
+    uint slot;
+    if (!wavefront_slot(a, lane, slot))
+        return;
+    uint category = wavefront_route_labels(a)[slot];
+    if (category >= 3u) {
+        wavefront_fail(a, wf::invalid_sample);
+        return;
+    }
+    wavefront_append(a, &wavefront_routes(a)->counts[category], wavefront_route_queue(a, category),
+                     slot);
+}
+kernel void rypath_wavefront_finish_routes_v1(constant WavefrontArguments &a [[buffer(1)]],
+                                              uint lane [[thread_position_in_grid]]) {
+    if (lane || wavefront_failed(a))
+        return;
+    uint sum = 0;
+    auto routes = wavefront_routes(a);
+    for (uint category = 0; category < 3u; ++category) {
+        const uint size = atomic_load_explicit(&routes->counts[category], memory_order_relaxed);
+        if (size > a.config->capacity - sum) {
+            wavefront_fail(a, wf::invalid_counters);
+            return;
+        }
+        sum += size;
+        wavefront_dispatch(&routes->dispatch[category], size, a.config->group_width);
+    }
+    if (sum != atomic_load_explicit(&a.counters->current, memory_order_relaxed))
+        wavefront_fail(a, wf::invalid_counters);
+}
+inline bool wavefront_shade_slot(constant WavefrontArguments &a, uint lane, thread uint &slot) {
+    const uint route = rypath_enhanced_runtime::replay_route();
+    if (!route)
+        return wavefront_slot(a, lane, slot);
+    if (wavefront_failed(a))
+        return false;
+    const uint size =
+        atomic_load_explicit(&wavefront_routes(a)->counts[route - 1u], memory_order_relaxed);
+    if (size > a.config->capacity) {
+        wavefront_fail(a, wf::invalid_counters);
+        return false;
+    }
+    if (lane >= size)
+        return false;
+    slot = wavefront_route_queue(a, route - 1u)[lane];
+    if (slot >= a.config->capacity || wavefront_route_labels(a)[slot] != route - 1u) {
+        wavefront_fail(a, wf::invalid_slot);
+        return false;
+    }
+    return true;
+}
 inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant wire::Parameters &p,
                                        const device sobol::Tables &tables,
                                        const device float *environment, uint slot, uint pixel) {
@@ -513,7 +584,7 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
                 return;
             }
         }
-        if (wavefront_import_categories() &&
+        if ((wavefront_import_categories() || rypath_enhanced_runtime::replay_route()) &&
             request.requested_slot != rypath_enhanced_path::fresh_slot &&
             request.requested_slot != rypath::contribution_wire::enhanced_null_slot) {
             if (!rypath::enhanced_wire::valid(owned.source, a.config->pixel_count)) {
@@ -529,8 +600,11 @@ inline void wavefront_initialize_owner(constant WavefrontArguments &a, constant 
                 wavefront_fail(a, wf::invalid_sample);
                 return;
             }
-            atomic_fetch_add_explicit(&a.counters->import_categories[category], 1u,
-                                      memory_order_relaxed);
+            if (rypath_enhanced_runtime::replay_route())
+                wavefront_route_labels(a)[slot] = category;
+            if (wavefront_import_categories())
+                atomic_fetch_add_explicit(&a.counters->import_categories[category], 1u,
+                                          memory_order_relaxed);
         }
         wavefront_clear_owned_suffix(a, pixel, request, owned);
         if (request.requested_slot == rypath::contribution_wire::enhanced_null_slot)

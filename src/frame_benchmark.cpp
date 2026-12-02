@@ -74,6 +74,7 @@ struct Options {
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
+    bool route_replay_classes = false;
     bool enhanced_shade_roles = false;
     std::uint32_t shade_max_threads = 0;
     bool compact_enhanced_pairs = false;
@@ -206,6 +207,7 @@ const char *usage =
     "  [--area-temporal-cache on|off (exact memoization; default: on)]\n"
     "  [--area-direct-continuation canonical|compact|collector (experimental; default: "
     "canonical)]\n"
+    "  [--route-replay-classes on|off]\n"
     "  [--enhanced-shade-roles on|off] [--shade-max-threads 0..1024 (experimental)]\n"
     "  [--area-direct-split on|off (experimental N0/E1 reuse plus fresh residual)]\n"
     "  [--area-suffix-cache on|off (Enhanced sequential suffix replay; default: on)]\n"
@@ -422,6 +424,10 @@ std::string parse(int argc, char **argv, Options &o) {
             if (value != "on" && value != "off")
                 return "area suffix cache must be on or off";
             o.enhanced_suffix_cache = value == "on";
+        } else if (key == "--route-replay-classes") {
+            if (value != "on" && value != "off")
+                return "replay class routing must be on or off";
+            o.route_replay_classes = value == "on";
         } else if (key == "--enhanced-shade-roles") {
             if (value != "on" && value != "off")
                 return "enhanced shade roles must be on or off";
@@ -644,7 +650,7 @@ std::string parse(int argc, char **argv, Options &o) {
          o.area_reuse != rypath::FrameAreaReuse::full || o.enhanced_direct_split ||
          o.selective_reuse != rypath_selective::Mode::full))
         return "exact mutation reuse requires full Enhanced Area replay";
-    if ((o.enhanced_shade_roles || o.shade_max_threads) &&
+    if ((o.route_replay_classes || o.enhanced_shade_roles || o.shade_max_threads) &&
         (o.execution != rypath::FrameExecution::wavefront ||
          o.estimator != rypath::FrameEstimator::area_replay ||
          o.area_path_domain != rypath::FrameAreaPathDomain::enhanced ||
@@ -663,6 +669,9 @@ std::string parse(int argc, char **argv, Options &o) {
          o.enhanced_direct_split || o.selective_reuse != rypath_selective::Mode::full))
         return "delta-unit discovery requires full-domain packed one-event Enhanced Area without "
                "direct split";
+    if (o.route_replay_classes &&
+        (o.area_reuse != rypath::FrameAreaReuse::full || o.enhanced_direct_split))
+        return "replay class routing requires full unsplit Enhanced Area reuse";
     if (o.fresh_direct_collector && (!o.enhanced_direct_split || o.compact_enhanced_pairs))
         return "fresh direct collector requires direct split, "
                "uncompressed pairs";
@@ -1038,6 +1047,7 @@ struct Observation : rypath::FrameStatisticsSample {
     bool enhanced_direct_split = false;
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
+    bool routed_replay_classes = false;
     std::uint64_t direct_residual_paths = 0;
     std::uint32_t enhanced_history_cap = 0;
     rypath::FrameHistoryCapPolicy history_cap_policy = rypath::FrameHistoryCapPolicy::fixed;
@@ -1355,6 +1365,7 @@ struct Report {
             << ",\"requested_area_stencil\":"
             << quote(rypath::frame_area_stencil_name(options.area_stencil))
             << ",\"estimator\":" << quote(estimator_name(options.estimator))
+            << ",\"route_replay_classes\":" << (options.route_replay_classes ? "true" : "false")
             << ",\"enhanced_shade_roles\":" << (options.enhanced_shade_roles ? "true" : "false")
             << ",\"shade_max_threads\":" << options.shade_max_threads
             << ",\"requested_area_direct_continuation\":"
@@ -1721,6 +1732,7 @@ struct Report {
                 << ",\"fresh_direct_collector\":" << (f.fresh_direct_collector ? "true" : "false")
                 << ",\"direct_collector_law\":" << (f.fresh_direct_collector ? 1u : 0u)
                 << ",\"direct_collector_state_bytes\":" << (f.fresh_direct_collector ? 48u : 0u)
+                << ",\"routed_replay_classes\":" << (f.routed_replay_classes ? "true" : "false")
                 << ",\"direct_residual_paths\":" << f.direct_residual_paths
                 << ",\"area_reuse\":" << quote(rypath::frame_area_reuse_name(f.area_reuse))
                 << ",\"selective_reuse\":" << quote(rypath_selective::name(f.selective_reuse))
@@ -2253,6 +2265,7 @@ int run(const Options &options) {
         config.enhanced_direct_split = options.enhanced_direct_split;
         config.compact_direct_residual = options.compact_direct_residual;
         config.fresh_direct_collector = options.fresh_direct_collector;
+        config.route_replay_classes = options.route_replay_classes;
         config.enhanced_shade_roles = options.enhanced_shade_roles;
         config.shade_max_threads = options.shade_max_threads;
         config.compact_enhanced_pairs = options.compact_enhanced_pairs;
@@ -2424,8 +2437,9 @@ int run(const Options &options) {
                              : info.stochastic_forward_atlas == 0 &&
                                    info.stochastic_canonical_atlas == 0);
                     const bool pair_compaction_matches =
+                        info.routed_replay_classes == options.route_replay_classes &&
                         info.enhanced_pair_compaction ==
-                        rypath::frame_benchmark::expected_pair_compaction(options);
+                            rypath::frame_benchmark::expected_pair_compaction(options);
                     observation.complete =
                         spatial_selection_valid && info.status == rypath::FrameStatus::complete &&
                         info.enhanced_suffix_cache ==
@@ -2560,6 +2574,7 @@ int run(const Options &options) {
                     observation.enhanced_direct_split = info.enhanced_direct_split;
                     observation.compact_direct_residual = info.compact_direct_residual;
                     observation.fresh_direct_collector = info.fresh_direct_collector;
+                    observation.routed_replay_classes = info.routed_replay_classes;
                     observation.direct_residual_paths = info.direct_residual_paths;
                     observation.enhanced_history_cap = info.enhanced_history_cap;
                     observation.history_cap_policy = info.history_cap_policy;

@@ -858,6 +858,8 @@ class ViewerState {
              info.source.enhanced_temporal_reprojection ? "dual" : "off"},
             {"rypath.area.temporal_reprojection_used",
              info.source.enhanced_temporal_reprojection_used ? "true" : "false"},
+            {"rypath.frame.route_replay_classes",
+             info.source.routed_replay_classes ? "true" : "false"},
             {"rypath.frame.enhanced_shade_roles_requested",
              options.enhanced_shade_roles ? "true" : "false"},
             {"rypath.frame.exact_mutation_reuse_requested",
@@ -932,11 +934,6 @@ class ViewerState {
             {"rypath.camera_medium", std::to_string(pose.camera_medium.value_or(no_medium))},
             {"rypath.display_ev", std::to_string(ev)},
             {"rypath.film_exposure", std::to_string(scene.exposure)}};
-        for (const auto &[name, value] : metadata) {
-            (void)value;
-            if (name.size() > 31)
-                throw std::runtime_error("Capture metadata name exceeds 31 bytes");
-        }
         auto film = make_film(raw.width, raw.height, scene.model, 1);
         for (std::size_t i = 0; i < raw.raw_xyz.size(); ++i) {
             for (unsigned c = 0; c < 3; ++c)

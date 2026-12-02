@@ -50,8 +50,8 @@ void execution_options() {
             "Viewer keeps canonical execution defaults");
     const std::vector<std::string> enhanced{"--scene",     "fixture.pbrt",       "--estimator",
                                             "area-replay", "--area-path-domain", "enhanced"};
-    for (const auto key :
-         {"--enhanced-shade-roles", "--exact-mutation-reuse", "--primary-hit-reuse"}) {
+    for (const auto key : {"--route-replay-classes", "--enhanced-shade-roles",
+                           "--exact-mutation-reuse", "--primary-hit-reuse"}) {
         auto args = enhanced;
         args.insert(args.end(), {key, "on"});
         const auto parsed = parse(args);
@@ -62,7 +62,9 @@ void execution_options() {
         std::replace(field.begin(), field.end(), '-', '_');
         require(receipt.find("\"requested_" + field + "\":true") != std::string::npos,
                 "Enabled request receipt survives even without completed frames");
-        require(config.enhanced_shade_roles ==
+        require(config.route_replay_classes ==
+                        (std::string_view(key) == "--route-replay-classes") &&
+                    config.enhanced_shade_roles ==
                         (std::string_view(key) == "--enhanced-shade-roles") &&
                     config.exact_mutation_reuse ==
                         (std::string_view(key) == "--exact-mutation-reuse") &&

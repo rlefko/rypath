@@ -5,8 +5,11 @@ mutations, visible-hero spectral transport, Metal hardware traversal and
 either signed temporal reconstruction or native MetalFX. Its optional
 one-map spatial estimator roughly halves frame time against exhaustive
 four-map reuse on the M4 Max. The 50 ms Cornell/Prism and 100 ms Pavilion
-budgets remain open. Fresh spectral path evaluation alone exceeds them.
+budgets remain open. Initial Enhanced path and reservoir construction alone exceeds them in the native 540p screen.
 [Zero-mutation performance study](zero-mutation-performance.md)
+
+The [replay-class profile](replay-class-profiling.md) separates imported generic,
+light-endpoint and interior shading on the M4 Max.
 
 The [native 540p one-mutation study](native-540-one-mutation.md) separates fresh
 spectral shading, mutation replay and spatial imports. Independent PT with native
