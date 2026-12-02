@@ -284,7 +284,8 @@ universal quality or performance acceptance.
 At native 540p, qualify first-surface direct reuse and deterministic selective
 routing against independent PT and full Enhanced. Compare complete denoised p95,
 equal-time raw and reconstructed error, and reflected detail through a camera cut.
-[Native 540p experiment and acceptance criteria](native-540-experiments.md)
+[Native 540p experiment and acceptance criteria](native-540-experiments.md) ·
+[Native replay-class measurement](replay-class-profiling.md)
 
 Broader conformance includes full OBJ non-polygon geometry, additional mesh
 formats, PBRT materials/cameras, curves, motion, and heterogeneous media.
