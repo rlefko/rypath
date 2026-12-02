@@ -26,6 +26,7 @@ const char *usage() {
            "  --capacity N  active path pool, 1 through 131072 (default: 65536)\n"
            "  --output-width W --output-height H  MetalFX output size (default: internal)\n"
            "  --frame-scheduling timer|completion  wake on GPU stage completion (default: timer)\n"
+           "  --route-replay-classes on|off  group Enhanced imports by source chart\n"
            "  --enhanced-shade-roles on|off  compiled fresh/imported shade roles (default: off)\n"
            "  --exact-mutation-reuse on|off  exact mutation evaluation reuse (default: off)\n"
            "  --primary-hit-reuse on|off  opaque vacuum primary hit reuse (default: off)\n"
@@ -87,6 +88,7 @@ FrameConfig frame_configuration(const Options &o) {
     c.estimator = o.estimator;
     c.coating_proposal = o.coating_proposal;
     c.coherent_film_jitter = o.coherent_film_jitter;
+    c.route_replay_classes = o.route_replay_classes;
     c.enhanced_shade_roles = o.enhanced_shade_roles;
     c.exact_mutation_reuse = o.exact_mutation_reuse;
     c.primary_hit_reuse = o.primary_hit_reuse;
@@ -241,11 +243,13 @@ std::string parse_options(int argc, char **argv, Options &o) {
                 return "area direct continuation must be canonical, compact or collector";
             o.compact_direct_residual = value == "compact";
             o.fresh_direct_collector = value == "collector";
-        } else if (key == "--enhanced-shade-roles" || key == "--exact-mutation-reuse" ||
-                   key == "--primary-hit-reuse") {
+        } else if (key == "--route-replay-classes" || key == "--enhanced-shade-roles" ||
+                   key == "--exact-mutation-reuse" || key == "--primary-hit-reuse") {
             if (value != "on" && value != "off")
                 return std::string(key) + " must be on or off";
-            if (key == "--enhanced-shade-roles")
+            if (key == "--route-replay-classes")
+                o.route_replay_classes = value == "on";
+            else if (key == "--enhanced-shade-roles")
                 o.enhanced_shade_roles = value == "on";
             else if (key == "--exact-mutation-reuse")
                 o.exact_mutation_reuse = value == "on";
@@ -353,15 +357,19 @@ std::string parse_options(int argc, char **argv, Options &o) {
     }
     // The viewer fixes native packed one-event wavefront execution and full Area reuse.
     // Scene opacity/vacuum and selected-library capabilities remain session admission checks.
-    if ((o.enhanced_shade_roles || o.exact_mutation_reuse || o.primary_hit_reuse) &&
+    if ((o.route_replay_classes || o.enhanced_shade_roles || o.exact_mutation_reuse ||
+         o.primary_hit_reuse) &&
         (o.estimator != FrameEstimator::area_replay ||
          o.area_path_domain != FrameAreaPathDomain::enhanced ||
          o.selective_reuse != rypath_selective::Mode::full))
         return "execution reuse/role options require full-domain Enhanced Area replay";
-    if (o.enhanced_shade_roles && (o.fresh_direct_collector || o.compact_direct_residual))
+    if ((o.route_replay_classes || o.enhanced_shade_roles) &&
+        (o.fresh_direct_collector || o.compact_direct_residual))
         return "shade roles require canonical direct continuation";
     if ((o.exact_mutation_reuse || o.primary_hit_reuse) && o.enhanced_direct_split)
         return "exact mutation and primary hit reuse require unsplit Enhanced Area replay";
+    if (o.route_replay_classes && o.enhanced_direct_split)
+        return "replay class routing requires unsplit Enhanced Area";
     if (o.primary_hit_reuse && o.enhanced_temporal_reprojection)
         return "primary hit reuse requires temporal reprojection off";
     if (o.coherent_film_jitter && (o.estimator != FrameEstimator::independent ||

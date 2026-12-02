@@ -9,6 +9,7 @@ template <typename Config> constexpr bool expected_pair_compaction(const Config 
     return config.execution == FrameExecution::wavefront &&
            config.estimator == FrameEstimator::area_replay &&
            config.area_path_domain == FrameAreaPathDomain::enhanced &&
-           (config.compact_enhanced_pairs || config.exact_mutation_reuse);
+           (config.compact_enhanced_pairs || config.exact_mutation_reuse ||
+            config.route_replay_classes);
 }
 } // namespace rypath::frame_benchmark

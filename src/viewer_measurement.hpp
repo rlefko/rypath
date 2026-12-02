@@ -180,6 +180,7 @@ inline std::string measurement_report(const Options &o,
         << ",\"requested_direct_continuation\":"
         << json_string(rypath::frame_direct_continuation_name(o.compact_direct_residual,
                                                               o.fresh_direct_collector))
+        << ",\"route_replay_classes\":" << (o.route_replay_classes ? "true" : "false")
         << ",\"requested_enhanced_shade_roles\":" << (o.enhanced_shade_roles ? "true" : "false")
         << ",\"requested_exact_mutation_reuse\":" << (o.exact_mutation_reuse ? "true" : "false")
         << ",\"requested_primary_hit_reuse\":" << (o.primary_hit_reuse ? "true" : "false")

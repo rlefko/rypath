@@ -269,6 +269,7 @@ struct FrameConfig {
     bool compact_direct_residual = false;
     bool fresh_direct_collector = false;
     // Experimental execution-only fresh/imported Enhanced shade specialization.
+    bool route_replay_classes = false;
     bool enhanced_shade_roles = false;
     // Zero keeps Metal's compiler default; dispatch width remains group_width.
     std::uint32_t shade_max_threads = 0;
@@ -381,6 +382,7 @@ struct FrameInfo {
     std::uint32_t enhanced_history_cap = 0; // Maximum, zero without Enhanced temporal reuse.
     FrameHistoryCapPolicy history_cap_policy = FrameHistoryCapPolicy::fixed;
     bool enhanced_suffix_cache = false;
+    bool routed_replay_classes = false;
     bool enhanced_pair_compaction = false;
     bool stochastic_spatial_pairs = false;
     FrameAreaReuse area_reuse = FrameAreaReuse::full;

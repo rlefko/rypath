@@ -858,6 +858,8 @@ class ViewerState {
              info.source.enhanced_temporal_reprojection ? "dual" : "off"},
             {"rypath.area.temporal_reprojection_used",
              info.source.enhanced_temporal_reprojection_used ? "true" : "false"},
+            {"rypath.frame.route_replay_classes",
+             info.source.routed_replay_classes ? "true" : "false"},
             {"rypath.frame.enhanced_shade_roles_requested",
              options.enhanced_shade_roles ? "true" : "false"},
             {"rypath.frame.exact_mutation_reuse_requested",
